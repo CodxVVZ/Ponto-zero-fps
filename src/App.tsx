@@ -13,6 +13,7 @@ import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { TrainingPanel } from './components/TrainingPanel';
+import { WeaponsModal } from './components/WeaponsModal';
 import { GameEngine } from './game/gameEngine';
 import {
   exitFullscreen,
@@ -25,6 +26,7 @@ import {
 import { ControlsLayout, GameSettings } from './game/settings';
 import { TrainingConfig } from './game/trainingTypes';
 import { HudSnapshot, INITIAL_HUD } from './game/types';
+import { WeaponId, WEAPONS, WeaponSlot } from './game/weapons';
 
 function PontoZeroShell() {
   const shellRef = useRef<HTMLElement | null>(null);
@@ -35,6 +37,7 @@ function PontoZeroShell() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingHud, setEditingHud] = useState(false);
   const [trainingPanelOpen, setTrainingPanelOpen] = useState(false);
+  const [weaponsPanelOpen, setWeaponsPanelOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
   const [fsNotice, setFsNotice] = useState<string | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() => {
@@ -125,6 +128,10 @@ function PontoZeroShell() {
     engineRef.current?.setTrainingPanelOpen(trainingPanelOpen);
   }, [trainingPanelOpen]);
 
+  useEffect(() => {
+    engineRef.current?.setWeaponsPanelOpen(weaponsPanelOpen);
+  }, [weaponsPanelOpen]);
+
   const handleToggleFullscreen = useCallback(() => {
     if (isFullscreenActive()) {
       void exitFullscreen();
@@ -143,11 +150,11 @@ function PontoZeroShell() {
   }, [showFsNotice]);
 
   const handleStartTraining = useCallback(() => {
-    // Call fullscreen synchronously inside the user gesture before state updates
     const fsPromise = requestLandscapeFullscreen(shellRef.current);
     setSettingsOpen(false);
     setEditingHud(false);
     setTrainingPanelOpen(false);
+    setWeaponsPanelOpen(false);
     engineRef.current?.enterTraining();
     void fsPromise.then((res) => {
       setIsFullscreen(res.fullscreen);
@@ -182,6 +189,7 @@ function PontoZeroShell() {
     setSettingsOpen(false);
     setEditingHud(false);
     setTrainingPanelOpen(false);
+    setWeaponsPanelOpen(false);
     engineRef.current?.restartRound();
   }, []);
 
@@ -189,6 +197,7 @@ function PontoZeroShell() {
     setSettingsOpen(false);
     setEditingHud(false);
     setTrainingPanelOpen(false);
+    setWeaponsPanelOpen(false);
     engineRef.current?.returnToLobby();
   }, []);
 
@@ -214,13 +223,34 @@ function PontoZeroShell() {
     engineRef.current?.playTestSfx();
   }, []);
 
+  const handleEquipWeapon = useCallback((id: WeaponId) => {
+    engineRef.current?.equipWeapon(id);
+    setWeaponsPanelOpen(false);
+  }, []);
+
+  const handleSelectSlot = useCallback((slot: WeaponSlot) => {
+    engineRef.current?.selectSlot(slot);
+  }, []);
+
+  const handleSwapWeapon = useCallback(() => {
+    engineRef.current?.swapWeapon();
+  }, []);
+
+  const handleAimToggle = useCallback(() => {
+    engineRef.current?.toggleZoom();
+  }, []);
+
   const handleTogglePause = useCallback(() => {
+    if (weaponsPanelOpen) {
+      setWeaponsPanelOpen(false);
+      return;
+    }
     if (trainingPanelOpen) {
       setTrainingPanelOpen(false);
       return;
     }
     engineRef.current?.togglePause();
-  }, [trainingPanelOpen]);
+  }, [trainingPanelOpen, weaponsPanelOpen]);
 
   const handleToggleMute = useCallback(() => engineRef.current?.toggleMute(), []);
   const handleMove = useCallback((x: number, y: number) => engineRef.current?.setTouchMove(x, y), []);
@@ -231,6 +261,9 @@ function PontoZeroShell() {
   const handleFireChange = useCallback((held: boolean) => engineRef.current?.setTouchFire(held), []);
   const handleReload = useCallback(() => engineRef.current?.triggerReload(), []);
   const handleJump = useCallback(() => engineRef.current?.triggerJump(), []);
+
+  const nextWeaponShort =
+    WEAPONS[hud.activeSlot === 'primary' ? hud.secondaryWeaponId : hud.primaryWeaponId].shortName;
 
   return (
     <main
@@ -259,7 +292,7 @@ function PontoZeroShell() {
 
       {!isPortrait && hud.phase === 'playing' && (
         <>
-          {!trainingPanelOpen && !settingsOpen && !editingHud && (
+          {!trainingPanelOpen && !weaponsPanelOpen && !settingsOpen && !editingHud && (
             <TouchControls
               layout={hud.settings.controlsLayout}
               onMove={handleMove}
@@ -267,8 +300,13 @@ function PontoZeroShell() {
               onFireChange={handleFireChange}
               onReload={handleReload}
               onJump={handleJump}
+              onAimToggle={handleAimToggle}
+              onSwapWeapon={handleSwapWeapon}
               isReloading={hud.isReloading}
               ammoEmpty={hud.ammo === 0 && hud.reserve > 0 && !hud.trainingConfig.infiniteAmmo}
+              zoomLevel={hud.zoomLevel}
+              zoomMagnification={hud.zoomMagnification}
+              nextWeaponShort={nextWeaponShort}
             />
           )}
           <GameHud
@@ -277,7 +315,15 @@ function PontoZeroShell() {
             onTogglePause={handleTogglePause}
             onToggleMute={handleToggleMute}
             onToggleFullscreen={handleToggleFullscreen}
-            onToggleTrainingPanel={() => setTrainingPanelOpen((prev) => !prev)}
+            onToggleTrainingPanel={() => {
+              setWeaponsPanelOpen(false);
+              setTrainingPanelOpen((prev) => !prev);
+            }}
+            onToggleWeaponsPanel={() => {
+              setTrainingPanelOpen(false);
+              setWeaponsPanelOpen((prev) => !prev);
+            }}
+            onSelectSlot={handleSelectSlot}
           />
         </>
       )}
@@ -291,6 +337,8 @@ function PontoZeroShell() {
             onToggleMute={handleToggleMute}
             onToggleFullscreen={handleToggleFullscreen}
             onToggleTrainingPanel={() => setTrainingPanelOpen((prev) => !prev)}
+            onToggleWeaponsPanel={() => setWeaponsPanelOpen((prev) => !prev)}
+            onSelectSlot={handleSelectSlot}
           />
           {!settingsOpen && !editingHud && (
             <StatusModal
@@ -312,6 +360,15 @@ function PontoZeroShell() {
           onResetBots={handleResetTrainingBots}
           onReturnLobby={handleReturnLobby}
           onClose={() => setTrainingPanelOpen(false)}
+        />
+      )}
+
+      {!isPortrait && weaponsPanelOpen && hud.phase === 'playing' && !settingsOpen && !editingHud && (
+        <WeaponsModal
+          primaryWeaponId={hud.primaryWeaponId}
+          secondaryWeaponId={hud.secondaryWeaponId}
+          onEquip={handleEquipWeapon}
+          onClose={() => setWeaponsPanelOpen(false)}
         />
       )}
 

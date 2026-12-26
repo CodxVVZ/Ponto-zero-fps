@@ -1,6 +1,6 @@
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 
-export type ButtonId = 'joystick' | 'fire' | 'reload' | 'jump';
+export type ButtonId = 'joystick' | 'fire' | 'reload' | 'jump' | 'aim' | 'swap';
 
 export interface ButtonLayoutItem {
   /** Normalized center X position as percentage of viewport width (5..95) */
@@ -64,9 +64,11 @@ export interface GameSettings {
 
 export const DEFAULT_CONTROLS_LAYOUT: ControlsLayout = {
   joystick: { x: 12, y: 78, scale: 1.0, opacity: 0.9 },
-  fire: { x: 91, y: 78, scale: 1.0, opacity: 0.95 },
-  reload: { x: 80, y: 61, scale: 1.0, opacity: 0.9 },
-  jump: { x: 80, y: 82, scale: 1.0, opacity: 0.9 },
+  fire: { x: 91, y: 74, scale: 1.0, opacity: 0.95 },
+  reload: { x: 80, y: 54, scale: 0.92, opacity: 0.9 },
+  jump: { x: 80, y: 78, scale: 0.92, opacity: 0.9 },
+  aim: { x: 91, y: 46, scale: 0.95, opacity: 0.9 },
+  swap: { x: 71, y: 65, scale: 0.88, opacity: 0.9 },
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {
@@ -82,6 +84,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
     fire: { ...DEFAULT_CONTROLS_LAYOUT.fire },
     reload: { ...DEFAULT_CONTROLS_LAYOUT.reload },
     jump: { ...DEFAULT_CONTROLS_LAYOUT.jump },
+    aim: { ...DEFAULT_CONTROLS_LAYOUT.aim },
+    swap: { ...DEFAULT_CONTROLS_LAYOUT.swap },
   },
 };
 
@@ -91,6 +95,8 @@ export function cloneDefaultLayout(): ControlsLayout {
     fire: { ...DEFAULT_CONTROLS_LAYOUT.fire },
     reload: { ...DEFAULT_CONTROLS_LAYOUT.reload },
     jump: { ...DEFAULT_CONTROLS_LAYOUT.jump },
+    aim: { ...DEFAULT_CONTROLS_LAYOUT.aim },
+    swap: { ...DEFAULT_CONTROLS_LAYOUT.swap },
   };
 }
 
@@ -139,6 +145,8 @@ export function sanitizeSettings(raw: unknown): GameSettings {
       fire: clampButtonItem(obj.controlsLayout?.fire, DEFAULT_CONTROLS_LAYOUT.fire),
       reload: clampButtonItem(obj.controlsLayout?.reload, DEFAULT_CONTROLS_LAYOUT.reload),
       jump: clampButtonItem(obj.controlsLayout?.jump, DEFAULT_CONTROLS_LAYOUT.jump),
+      aim: clampButtonItem(obj.controlsLayout?.aim, DEFAULT_CONTROLS_LAYOUT.aim),
+      swap: clampButtonItem(obj.controlsLayout?.swap, DEFAULT_CONTROLS_LAYOUT.swap),
     },
   };
 }

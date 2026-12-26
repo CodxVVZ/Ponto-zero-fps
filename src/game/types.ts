@@ -6,6 +6,13 @@ import {
   TrainingConfig,
   TrainingStats,
 } from './trainingTypes';
+import {
+  DEFAULT_PRIMARY_WEAPON,
+  DEFAULT_SECONDARY_WEAPON,
+  HitZone,
+  WeaponId,
+  WeaponSlot,
+} from './weapons';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -113,6 +120,7 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   hitMarkerAlpha: number;
   hitMarkerHeadshot: boolean;
+  hitMarkerZone: HitZone;
   damageFlashAlpha: number;
   lowAmmo: boolean;
   minimapPlayer: { x: number; z: number; yaw: number };
@@ -121,6 +129,15 @@ export interface HudSnapshot {
   settings: GameSettings;
   trainingConfig: TrainingConfig;
   trainingStats: TrainingStats;
+  primaryWeaponId: WeaponId;
+  secondaryWeaponId: WeaponId;
+  activeSlot: WeaponSlot;
+  activeWeaponId: WeaponId;
+  activeWeaponName: string;
+  activeWeaponShort: string;
+  zoomLevel: number;
+  zoomMagnification: number;
+  scopeActive: boolean;
 }
 
 export interface PlayerConfig {
@@ -241,6 +258,7 @@ export const INITIAL_HUD: HudSnapshot = {
   pointerLocked: false,
   hitMarkerAlpha: 0,
   hitMarkerHeadshot: false,
+  hitMarkerZone: 'body',
   damageFlashAlpha: 0,
   lowAmmo: false,
   minimapPlayer: { x: 0, z: 16, yaw: 0 },
@@ -249,4 +267,13 @@ export const INITIAL_HUD: HudSnapshot = {
   settings: DEFAULT_SETTINGS,
   trainingConfig: DEFAULT_TRAINING_CONFIG,
   trainingStats: createInitialTrainingStats(),
+  primaryWeaponId: DEFAULT_PRIMARY_WEAPON,
+  secondaryWeaponId: DEFAULT_SECONDARY_WEAPON,
+  activeSlot: 'primary',
+  activeWeaponId: DEFAULT_PRIMARY_WEAPON,
+  activeWeaponName: 'M4A1',
+  activeWeaponShort: 'M4A1',
+  zoomLevel: 0,
+  zoomMagnification: 1,
+  scopeActive: false,
 };

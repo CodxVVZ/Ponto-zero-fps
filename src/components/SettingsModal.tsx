@@ -134,27 +134,29 @@ export function SettingsModal({
                 Arraste o joystick e os botões de ação diretamente na tela, ajustando tamanho e opacidade para sua pegada em modo paisagem.
               </p>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
                 {(
                   [
                     ['joystick', 'Joystick'],
                     ['fire', 'Atirar'],
                     ['reload', 'Recarregar'],
                     ['jump', 'Pular'],
+                    ['aim', 'Mira'],
+                    ['swap', 'Trocar'],
                   ] as const
                 ).map(([id, label]) => {
                   const item = settings.controlsLayout[id];
                   return (
                     <div
                       key={id}
-                      className="rounded-md px-2.5 py-2"
+                      className="rounded-md px-2 py-1.5"
                       style={{ backgroundColor: '#121922', border: '1px solid rgba(255,255,255,0.08)' }}
                     >
-                      <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: '#f7f3ea' }}>
+                      <div className="text-[10.5px] font-bold uppercase tracking-wider truncate" style={{ color: '#f7f3ea' }}>
                         {label}
                       </div>
-                      <div className="font-mono-num text-[11px] mt-0.5" style={{ color: '#8ca0ae' }}>
-                        Tam. {Math.round(item.scale * 100)}% · {Math.round(item.opacity * 100)}%
+                      <div className="font-mono-num text-[10px] mt-0.5" style={{ color: '#8ca0ae' }}>
+                        {Math.round(item.scale * 100)}% · {Math.round(item.opacity * 100)}%
                       </div>
                     </div>
                   );

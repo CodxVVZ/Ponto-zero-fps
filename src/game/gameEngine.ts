@@ -10,10 +10,10 @@ import { ParticlePool } from './particles';
 import { clampDt, findClosestWallHit, PlayerMoveState, stepPlayerPhysics } from './physics';
 import {
   applyDamage,
-  computeShotDamage,
+  computeZoneDamage,
   createWeaponState,
   startReload,
-  tickWeapon,
+  tickWeaponDetailed,
   tryFireWeapon,
 } from './rules';
 import {
@@ -33,13 +33,21 @@ import {
   TrainingStats,
 } from './trainingTypes';
 import {
-  CARBINE_CONFIG,
   GamePhase,
   HudSnapshot,
   PLAYER_CONFIG,
   RoundOutcome,
   WeaponState,
 } from './types';
+import {
+  DEFAULT_PRIMARY_WEAPON,
+  DEFAULT_SECONDARY_WEAPON,
+  HitZone,
+  WeaponDef,
+  WeaponId,
+  WEAPONS,
+  WeaponSlot,
+} from './weapons';
 import { WeaponViewModel } from './weaponSystem';
 
 const BEST_TIME_STORAGE_KEY = 'ponto_zero_best_time_v1';
@@ -124,7 +132,16 @@ export class GameEngine {
   private hp = PLAYER_CONFIG.maxHp;
   private hpGhost = PLAYER_CONFIG.maxHp;
   private damageTaken = 0;
-  private weaponState: WeaponState = createWeaponState(CARBINE_CONFIG);
+  private primaryWeaponId: WeaponId = DEFAULT_PRIMARY_WEAPON;
+  private secondaryWeaponId: WeaponId = DEFAULT_SECONDARY_WEAPON;
+  private activeSlot: WeaponSlot = 'primary';
+  private slotStates: Record<WeaponSlot, WeaponState> = {
+    primary: createWeaponState(WEAPONS[DEFAULT_PRIMARY_WEAPON]),
+    secondary: createWeaponState(WEAPONS[DEFAULT_SECONDARY_WEAPON]),
+  };
+  private zoomLevel = 0;
+  private baseFov = 72;
+  private currentFov = 72;
   private elapsedTime = 0;
   private bestTime: number | null = readBestTime();
   private titleOrbitAngle = 0.55;
@@ -133,6 +150,7 @@ export class GameEngine {
   private trauma = 0;
   private hitMarkerTimer = 0;
   private hitMarkerHeadshot = false;
+  private hitMarkerZone: HitZone = 'body';
   private damageFlashTimer = 0;
   private damageDirectionAngle: number | null = null;
   private damageDirTimer = 0;
@@ -142,6 +160,7 @@ export class GameEngine {
   private pausedByOrientation = false;
   private settingsOpen = false;
   private trainingPanelOpen = false;
+  private weaponsPanelOpen = false;
 
   private frameId = 0;
   private disposed = false;
@@ -273,11 +292,20 @@ export class GameEngine {
 
     this.input.attach(container);
     this.input.isPlayingQuery = () =>
-      this.phase === 'playing' && !this.settingsOpen && !this.trainingPanelOpen && !this.orientationBlocked;
+      this.phase === 'playing' &&
+      !this.settingsOpen &&
+      !this.trainingPanelOpen &&
+      !this.weaponsPanelOpen &&
+      !this.orientationBlocked;
     this.input.onFirstInteract = () => this.sound.unlock();
     this.input.onPauseToggle = () => {
       if (this.orientationBlocked) return;
       if (this.settingsOpen) return;
+      if (this.weaponsPanelOpen) {
+        this.weaponsPanelOpen = false;
+        this.emitHud();
+        return;
+      }
       if (this.trainingPanelOpen) {
         this.trainingPanelOpen = false;
         this.emitHud();
@@ -287,6 +315,9 @@ export class GameEngine {
       else if (this.phase === 'paused') this.setPhase('playing');
     };
     this.input.onMuteToggle = () => this.toggleMute();
+    this.input.onSwapWeapon = () => this.swapWeapon();
+    this.input.onSelectSlot = (slot) => this.selectSlot(slot);
+    this.input.onToggleZoom = () => this.toggleZoom();
     this.input.onPointerLockChange = (locked) => {
       this.pointerLocked = locked;
       this.lastEmitForce = true;
@@ -376,7 +407,82 @@ export class GameEngine {
 
   public setTrainingPanelOpen(open: boolean): void {
     this.trainingPanelOpen = open;
-    if (open) this.input.clearAll();
+    if (open) {
+      this.zoomLevel = 0;
+      this.input.clearAll();
+    }
+  }
+
+  public setWeaponsPanelOpen(open: boolean): void {
+    this.weaponsPanelOpen = open;
+    if (open) {
+      this.zoomLevel = 0;
+      this.input.clearAll();
+    }
+  }
+
+  private getActiveWeaponDef(): WeaponDef {
+    const id = this.activeSlot === 'primary' ? this.primaryWeaponId : this.secondaryWeaponId;
+    return WEAPONS[id];
+  }
+
+  private getActiveWeaponState(): WeaponState {
+    return this.slotStates[this.activeSlot];
+  }
+
+  public equipWeapon(id: WeaponId): void {
+    this.sound.unlock();
+    const def = WEAPONS[id];
+    const slot = def.slot;
+    if (slot === 'primary') {
+      this.primaryWeaponId = id;
+    } else {
+      this.secondaryWeaponId = id;
+    }
+    this.slotStates[slot] = createWeaponState(def);
+    this.activeSlot = slot;
+    this.zoomLevel = 0;
+    this.weapon.setWeapon(id);
+    this.weapon.setHiddenForScope(false);
+    this.sound.playWeaponSwap();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public selectSlot(slot: WeaponSlot): void {
+    if (this.activeSlot === slot) return;
+    this.sound.unlock();
+    // Cancel active reload on outgoing weapon cleanly
+    this.slotStates[this.activeSlot].isReloading = false;
+    this.slotStates[this.activeSlot].reloadTimer = 0;
+    this.activeSlot = slot;
+    this.zoomLevel = 0;
+    const def = this.getActiveWeaponDef();
+    this.weapon.setWeapon(def.id);
+    this.weapon.setHiddenForScope(false);
+    this.sound.playWeaponSwap();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public swapWeapon(): void {
+    this.selectSlot(this.activeSlot === 'primary' ? 'secondary' : 'primary');
+  }
+
+  public toggleZoom(): void {
+    if (this.phase !== 'playing' || this.trainingPanelOpen || this.weaponsPanelOpen || this.settingsOpen) {
+      return;
+    }
+    this.sound.unlock();
+    const def = this.getActiveWeaponDef();
+    const maxLevels = def.zoomLevels.length;
+    if (maxLevels === 0) return;
+    this.zoomLevel = (this.zoomLevel + 1) % (maxLevels + 1);
+    const scopeActive = def.hasScopeOverlay && this.zoomLevel > 0;
+    this.weapon.setHiddenForScope(scopeActive);
+    this.sound.playZoomToggle(this.zoomLevel);
+    this.lastEmitForce = true;
+    this.emitHud();
   }
 
   public resetTrainingBots(): void {
@@ -407,7 +513,11 @@ export class GameEngine {
     const h = Math.max(1, this.container.clientHeight || vp.height);
     const aspect = w / h;
     this.camera.aspect = aspect;
-    this.camera.fov = computeResponsiveFov(w, h);
+    this.baseFov = computeResponsiveFov(w, h);
+    const activeDef = this.getActiveWeaponDef();
+    const mag = this.zoomLevel > 0 ? activeDef.zoomLevels[this.zoomLevel - 1] ?? 1 : 1;
+    this.currentFov = this.baseFov / mag;
+    this.camera.fov = this.currentFov;
     this.camera.updateProjectionMatrix();
     this.weapon.setAspect(aspect);
     this.renderer.setPixelRatio(
@@ -439,12 +549,15 @@ export class GameEngine {
     document.body.dataset.state = phase;
     this.sound.setMusicPlaying(phase === 'playing' && !this.orientationBlocked);
     if (phase !== 'playing') {
+      this.zoomLevel = 0;
       this.input.clearAll();
       if (document.pointerLockElement) {
         document.exitPointerLock?.();
       }
     }
-    this.weapon.root.visible = phase !== 'title';
+    const def = this.getActiveWeaponDef();
+    this.weapon.setHiddenForScope(def.hasScopeOverlay && this.zoomLevel > 0);
+    this.weapon.root.visible = phase !== 'title' && !(def.hasScopeOverlay && this.zoomLevel > 0);
     this.lastEmitForce = true;
     this.emitHud();
   }
@@ -560,11 +673,19 @@ export class GameEngine {
     this.hp = PLAYER_CONFIG.maxHp;
     this.hpGhost = PLAYER_CONFIG.maxHp;
     this.damageTaken = 0;
-    this.weaponState = createWeaponState(CARBINE_CONFIG);
+    this.slotStates = {
+      primary: createWeaponState(WEAPONS[this.primaryWeaponId]),
+      secondary: createWeaponState(WEAPONS[this.secondaryWeaponId]),
+    };
+    this.zoomLevel = 0;
+    const activeDef = this.getActiveWeaponDef();
+    this.weapon.setWeapon(activeDef.id);
+    this.weapon.setHiddenForScope(false);
     this.elapsedTime = 0;
     this.hitstopTimer = 0;
     this.trauma = 0;
     this.hitMarkerTimer = 0;
+    this.hitMarkerZone = 'body';
     this.damageFlashTimer = 0;
     this.damageDirectionAngle = null;
     this.damageDirTimer = 0;
@@ -586,10 +707,12 @@ export class GameEngine {
   }
 
   private syncCamera(): void {
+    const activeDef = this.getActiveWeaponDef();
+    const state = this.getActiveWeaponState();
     const shake = this.trauma * this.trauma;
     const shakeYaw = (Math.random() * 2 - 1) * 0.025 * shake;
     const shakePitch = (Math.random() * 2 - 1) * 0.022 * shake;
-    const recoilLift = this.weaponState.recoilKick * 0.028;
+    const recoilLift = state.recoilKick * activeDef.recoilPitch * 1.45;
 
     this.camera.position.set(
       this.player.x,
@@ -605,15 +728,17 @@ export class GameEngine {
     this.camera.quaternion.setFromEuler(_camEuler);
   }
 
-  private performPlayerShot(): void {
-    const res = tryFireWeapon(this.weaponState, CARBINE_CONFIG);
+  private performPlayerShot(moveSpeed: number): void {
+    const def = this.getActiveWeaponDef();
+    const state = this.getActiveWeaponState();
+    const res = tryFireWeapon(state, def);
     if (res === 'empty') {
       if (this.trainingConfig.infiniteAmmo) {
-        this.weaponState.ammo = CARBINE_CONFIG.magazineSize;
-        this.weaponState.reserve = CARBINE_CONFIG.reserveStart;
+        state.ammo = def.magazineSize;
+        state.reserve = def.reserveStart;
         return;
       }
-      if (startReload(this.weaponState, CARBINE_CONFIG)) {
+      if (startReload(state, def)) {
         this.sound.playReloadStart();
         this.lastEmitForce = true;
       } else {
@@ -623,90 +748,126 @@ export class GameEngine {
     }
     if (res !== 'fired') return;
 
-    // Keep mag full cleanly when infiniteAmmo is active
     if (this.trainingConfig.infiniteAmmo) {
-      this.weaponState.ammo = CARBINE_CONFIG.magazineSize;
-      this.weaponState.reserve = CARBINE_CONFIG.reserveStart;
+      state.ammo = def.magazineSize;
+      state.reserve = def.reserveStart;
     }
 
     this.trainingStats.shotsFired += 1;
-    this.sound.playPlayerShot();
-    this.weapon.triggerShot();
-    this.trauma = Math.min(1, this.trauma + 0.14);
+    this.sound.playWeaponShot(def.id);
+    const boltOrPumpDur = def.id === 'sniper' ? 0.85 : def.id === 'shotgun' ? 0.52 : 0;
+    this.weapon.triggerShot(def.recoilVisual, boltOrPumpDur);
+    this.trauma = Math.min(1, this.trauma + Math.min(0.45, 0.1 * def.recoilVisual));
+    // Slight permanent pitch kick on strong-recoil guns for tactile gunplay
+    this.pitch = Math.min(1.28, this.pitch + def.recoilPitch * 0.48);
     this.lastEmitForce = true;
 
-    _rayOrigin.copy(this.camera.position);
-    this.camera.getWorldDirection(_rayDir);
-    const spread = CARBINE_CONFIG.hipSpreadRad;
-    _rayDir.x += (Math.random() * 2 - 1) * spread;
-    _rayDir.y += (Math.random() * 2 - 1) * spread;
-    _rayDir.z += (Math.random() * 2 - 1) * spread;
-    _rayDir.normalize();
+    const isAds = this.zoomLevel > 0;
+    const moveFactor = Math.min(1, moveSpeed / Math.max(1, PLAYER_CONFIG.moveSpeed));
+    const spread =
+      (isAds ? def.spreadAds : def.spreadBase) + def.spreadMovePenalty * moveFactor * (isAds ? 0.45 : 1);
 
-    const wallDist = findClosestWallHit(
-      { x: _rayOrigin.x, y: _rayOrigin.y, z: _rayOrigin.z },
-      { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
-      CARBINE_CONFIG.range,
-      MAP_COLLIDERS,
-    );
-
-    this.raycaster.set(_rayOrigin, _rayDir);
-    this.raycaster.near = 0.2;
-    this.raycaster.far = wallDist;
-
-    const hits = this.raycaster.intersectObjects(this.bots.hitMeshes, false);
     this.weapon.getMuzzleWorldPosition(_muzzleWorld);
+    _rayOrigin.copy(this.camera.position);
 
-    if (hits.length > 0) {
-      const hit = hits[0];
-      const botId = String(hit.object.userData.botId);
-      const headshot = Boolean(hit.object.userData.headshot);
-      const dmg = computeShotDamage(CARBINE_CONFIG, headshot);
-      const dmgResult = this.bots.damageBot(botId, dmg);
+    let hitAnyBot = false;
+    let bestZone: HitZone = 'legs';
+    let totalDamageThisShot = 0;
+    let eliminatedAny = false;
 
-      _hitPoint.copy(hit.point);
-      this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
+    for (let i = 0; i < def.pellets; i++) {
+      this.camera.getWorldDirection(_rayDir);
+      _rayDir.x += (Math.random() * 2 - 1) * spread;
+      _rayDir.y += (Math.random() * 2 - 1) * spread;
+      _rayDir.z += (Math.random() * 2 - 1) * spread;
+      _rayDir.normalize();
 
-      if (dmgResult) {
-        this.weaponState.shotsHit += 1;
-        this.trainingStats.shotsHit += 1;
-        this.trainingStats.damageDealt += dmg;
-        if (headshot) {
-          this.weaponState.headshots += 1;
-          this.trainingStats.headshots += 1;
-        }
-        this.hitMarkerTimer = 0.18;
-        this.hitMarkerHeadshot = headshot;
-        this.sound.playHitMarker(headshot);
-        this.particles.spawnBurst(
-          _hitPoint.x,
-          _hitPoint.y,
-          _hitPoint.z,
-          dmgResult.eliminated ? 16 : 7,
-          dmgResult.hitPointColor,
-          dmgResult.eliminated ? 6.2 : 4.2,
-          dmgResult.eliminated ? 1.25 : 0.9,
-        );
-        if (dmgResult.eliminated) {
-          this.trainingStats.kills += 1;
-          this.sound.playBotEliminated();
-          this.hitstopTimer = 0.04;
-          this.trauma = Math.min(1, this.trauma + 0.22);
-          if (this.bots.aliveCount() === 0 && !this.trainingConfig.immortalBots) {
-            if (this.bestTime === null || this.elapsedTime < this.bestTime) {
-              this.bestTime = this.elapsedTime;
-              writeBestTime(this.elapsedTime);
+      const wallDist = findClosestWallHit(
+        { x: _rayOrigin.x, y: _rayOrigin.y, z: _rayOrigin.z },
+        { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
+        def.range,
+        MAP_COLLIDERS,
+      );
+
+      this.raycaster.set(_rayOrigin, _rayDir);
+      this.raycaster.near = 0.2;
+      this.raycaster.far = wallDist;
+
+      const hits = this.raycaster.intersectObjects(this.bots.hitMeshes, false);
+
+      if (hits.length > 0) {
+        const hit = hits[0];
+        const botId = String(hit.object.userData.botId);
+        const zoneRaw = hit.object.userData.hitZone;
+        const zone: HitZone =
+          zoneRaw === 'head' || zoneRaw === 'legs' ? zoneRaw : 'body';
+        const dmg = computeZoneDamage(def, zone, hit.distance);
+        const dmgResult = this.bots.damageBot(botId, dmg);
+
+        _hitPoint.copy(hit.point);
+        this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
+
+        if (dmgResult) {
+          hitAnyBot = true;
+          totalDamageThisShot += dmg;
+          if (zone === 'head' || (zone === 'body' && bestZone === 'legs')) {
+            bestZone = zone;
+          }
+          if (zone === 'head') {
+            state.headshots += 1;
+            this.trainingStats.headshots += 1;
+          }
+          this.particles.spawnBurst(
+            _hitPoint.x,
+            _hitPoint.y,
+            _hitPoint.z,
+            dmgResult.eliminated ? 16 : 6,
+            dmgResult.hitPointColor,
+            dmgResult.eliminated ? 6.2 : 4.2,
+            dmgResult.eliminated ? 1.25 : 0.85,
+          );
+          if (dmgResult.eliminated) {
+            eliminatedAny = true;
+            this.trainingStats.kills += 1;
+            if (this.bots.aliveCount() === 0 && !this.trainingConfig.immortalBots) {
+              if (this.bestTime === null || this.elapsedTime < this.bestTime) {
+                this.bestTime = this.elapsedTime;
+                writeBestTime(this.elapsedTime);
+              }
+              this.sound.playVictory();
             }
-            this.sound.playVictory();
           }
         }
+      } else {
+        _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, wallDist);
+        if (i < 4) {
+          this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
+        }
+        if (wallDist < def.range - 0.5 && i % 2 === 0) {
+          this.particles.spawnBurst(_hitPoint.x, _hitPoint.y, _hitPoint.z, 3, 0xe8d6b3, 3.6, 0.72);
+        }
       }
-    } else {
-      _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, wallDist);
-      this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
-      if (wallDist < CARBINE_CONFIG.range - 0.5) {
-        this.particles.spawnBurst(_hitPoint.x, _hitPoint.y, _hitPoint.z, 5, 0xe8d6b3, 3.6, 0.8);
-      }
+    }
+
+    if (hitAnyBot) {
+      state.shotsHit += 1;
+      this.trainingStats.shotsHit += 1;
+      this.trainingStats.damageDealt += totalDamageThisShot;
+      this.hitMarkerTimer = 0.2;
+      this.hitMarkerHeadshot = bestZone === 'head';
+      this.hitMarkerZone = bestZone;
+      this.sound.playHitMarker(bestZone === 'head');
+    }
+    if (eliminatedAny) {
+      this.sound.playBotEliminated();
+      this.hitstopTimer = 0.04;
+      this.trauma = Math.min(1, this.trauma + 0.22);
+    }
+
+    // Unscope briefly after bolt-action sniper shot for crisp cycling feel
+    if (def.fireMode === 'bolt' && this.zoomLevel > 0) {
+      this.zoomLevel = 0;
+      this.weapon.setHiddenForScope(false);
     }
   }
 
@@ -762,19 +923,33 @@ export class GameEngine {
     this.elapsedTime += dt;
     const frameInput = this.input.consume();
 
-    // Scale desktop mouse drag look by user sensitivity setting
-    const sensScale = this.settings.sensitivity;
-    this.yaw -= frameInput.lookDeltaX * (this.pointerLocked ? sensScale : 1);
+    const activeDef = this.getActiveWeaponDef();
+    const state = this.getActiveWeaponState();
+
+    // Scale desktop & zoom look sensitivity smoothly
+    const zoomMag = this.zoomLevel > 0 ? activeDef.zoomLevels[this.zoomLevel - 1] ?? 1 : 1;
+    const zoomSensScale = 1 / Math.sqrt(zoomMag);
+    const sensScale = this.settings.sensitivity * zoomSensScale;
+    this.yaw -= frameInput.lookDeltaX * (this.pointerLocked ? sensScale : zoomSensScale);
     this.pitch = Math.max(
       -1.28,
-      Math.min(1.28, this.pitch - frameInput.lookDeltaY * (this.pointerLocked ? sensScale : 1)),
+      Math.min(1.28, this.pitch - frameInput.lookDeltaY * (this.pointerLocked ? sensScale : zoomSensScale)),
     );
+
+    // Smooth camera FOV zoom interpolation
+    const targetFov = this.baseFov / zoomMag;
+    if (Math.abs(this.currentFov - targetFov) > 0.08) {
+      this.currentFov += (targetFov - this.currentFov) * (1 - Math.exp(-15 * dt));
+      this.camera.fov = this.currentFov;
+      this.camera.updateProjectionMatrix();
+    }
 
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const wishX = frameInput.moveX * cosY - frameInput.moveForward * sinY;
     const wishZ = -frameInput.moveX * sinY - frameInput.moveForward * cosY;
 
+    const adsMoveMult = this.zoomLevel > 0 ? 0.78 : 1.0;
     const moveRes = stepPlayerPhysics(
       this.player,
       { wishX, wishZ, jumpJustPressed: frameInput.jumpJustPressed },
@@ -782,7 +957,7 @@ export class GameEngine {
       {
         radius: PLAYER_CONFIG.radius,
         height: PLAYER_CONFIG.eyeHeight,
-        moveSpeed: PLAYER_CONFIG.moveSpeed,
+        moveSpeed: PLAYER_CONFIG.moveSpeed * activeDef.moveSpeedMult * adsMoveMult,
         jumpSpeed: PLAYER_CONFIG.jumpSpeed,
         gravity: PLAYER_CONFIG.gravity,
         coyoteDuration: PLAYER_CONFIG.coyoteDuration,
@@ -806,31 +981,42 @@ export class GameEngine {
     }
 
     if (frameInput.reloadJustPressed) {
-      if (startReload(this.weaponState, CARBINE_CONFIG)) {
+      if (startReload(state, activeDef)) {
         this.sound.playReloadStart();
+        this.zoomLevel = 0;
+        this.weapon.setHiddenForScope(false);
         this.lastEmitForce = true;
       }
     }
-    const reloadFinished = tickWeapon(this.weaponState, CARBINE_CONFIG, dt);
-    if (reloadFinished) {
+    const reloadTick = tickWeaponDetailed(state, activeDef, dt);
+    if (reloadTick === 'shell') {
+      this.sound.playShellLoad();
+      this.lastEmitForce = true;
+    } else if (reloadTick === 'done') {
       this.sound.playReloadFinish();
       this.lastEmitForce = true;
     }
 
-    if (frameInput.fireHeld || frameInput.fireJustPressed) {
-      this.performPlayerShot();
+    const wantsFire =
+      activeDef.fireMode === 'auto'
+        ? frameInput.fireHeld || frameInput.fireJustPressed
+        : frameInput.fireJustPressed;
+    if (wantsFire) {
+      this.performPlayerShot(moveRes.horizontalSpeed);
     }
 
     this.syncCamera();
 
-    const reloadProgress = this.weaponState.isReloading
-      ? 1 - this.weaponState.reloadTimer / CARBINE_CONFIG.reloadDuration
+    const reloadProgress = state.isReloading
+      ? 1 - state.reloadTimer / activeDef.reloadDuration
       : 0;
     this.weapon.update(dt, {
       horizontalSpeed: moveRes.horizontalSpeed,
       grounded: this.player.grounded,
-      isReloading: this.weaponState.isReloading,
+      isReloading: state.isReloading,
       reloadProgress,
+      reloadMode: activeDef.reloadMode,
+      isAds: this.zoomLevel > 0 && !activeDef.hasScopeOverlay,
       lookDeltaX: frameInput.lookDeltaX,
       lookDeltaY: frameInput.lookDeltaY,
     });
@@ -874,9 +1060,13 @@ export class GameEngine {
   private emitHud(): void {
     const activeBots = this.bots.activeBots();
     const botsAlive = this.bots.aliveCount();
-    const reloadProgress = this.weaponState.isReloading
-      ? Math.max(0, Math.min(1, 1 - this.weaponState.reloadTimer / CARBINE_CONFIG.reloadDuration))
+    const activeDef = this.getActiveWeaponDef();
+    const state = this.getActiveWeaponState();
+    const reloadProgress = state.isReloading
+      ? Math.max(0, Math.min(1, 1 - state.reloadTimer / activeDef.reloadDuration))
       : 0;
+    const zoomMagnification =
+      this.zoomLevel > 0 ? activeDef.zoomLevels[this.zoomLevel - 1] ?? 1 : 1;
 
     this.onHudUpdate({
       mode: this.mode,
@@ -885,10 +1075,10 @@ export class GameEngine {
       hp: Math.round(this.hp),
       maxHp: PLAYER_CONFIG.maxHp,
       hpGhost: Math.round(this.hpGhost),
-      ammo: this.weaponState.ammo,
-      magazineSize: CARBINE_CONFIG.magazineSize,
-      reserve: this.weaponState.reserve,
-      isReloading: this.weaponState.isReloading,
+      ammo: state.ammo,
+      magazineSize: activeDef.magazineSize,
+      reserve: state.reserve,
+      isReloading: state.isReloading,
       reloadProgress,
       botsAlive,
       botsTotal: activeBots.length,
@@ -914,11 +1104,12 @@ export class GameEngine {
       pointerLocked: this.pointerLocked,
       hitMarkerAlpha: Math.min(1, this.hitMarkerTimer / 0.14),
       hitMarkerHeadshot: this.hitMarkerHeadshot,
+      hitMarkerZone: this.hitMarkerZone,
       damageFlashAlpha: Math.min(1, this.damageFlashTimer / 0.28),
       lowAmmo:
         !this.trainingConfig.infiniteAmmo &&
-        !this.weaponState.isReloading &&
-        this.weaponState.ammo <= 6,
+        !state.isReloading &&
+        state.ammo <= Math.max(1, Math.floor(activeDef.magazineSize * 0.25)),
       minimapPlayer: { x: this.player.x, z: this.player.z, yaw: this.yaw },
       minimapBots: activeBots.map((b) => ({
         x: b.x,
@@ -930,6 +1121,15 @@ export class GameEngine {
       settings: this.settings,
       trainingConfig: this.trainingConfig,
       trainingStats: { ...this.trainingStats },
+      primaryWeaponId: this.primaryWeaponId,
+      secondaryWeaponId: this.secondaryWeaponId,
+      activeSlot: this.activeSlot,
+      activeWeaponId: activeDef.id,
+      activeWeaponName: activeDef.name,
+      activeWeaponShort: activeDef.shortName,
+      zoomLevel: this.zoomLevel,
+      zoomMagnification,
+      scopeActive: activeDef.hasScopeOverlay && this.zoomLevel > 0,
     });
   }
 

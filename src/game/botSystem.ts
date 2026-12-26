@@ -7,6 +7,7 @@ import { AabbCollider, BOT_CONFIGS, BotArchetype, BotConfig, PLAYER_CONFIG, Vec3
 
 export interface BotHitTarget {
   botId: string;
+  hitZone: 'head' | 'body' | 'legs';
   headshot: boolean;
   mesh: THREE.Object3D;
 }
@@ -106,8 +107,9 @@ export class BotManager {
       hpBg: track(new THREE.PlaneGeometry(0.92, 0.11)),
       hpFill: track(new THREE.PlaneGeometry(0.86, 0.07)),
       beam: track(new THREE.CylinderGeometry(0.016, 0.016, 1, 4, 1, true)),
-      hitBody: track(new THREE.BoxGeometry(0.76, 1.32, 0.56)),
-      hitHead: track(new THREE.BoxGeometry(0.54, 0.5, 0.54)),
+      hitLegs: track(new THREE.BoxGeometry(0.68, 0.72, 0.48)),
+      hitBody: track(new THREE.BoxGeometry(0.74, 0.72, 0.52)),
+      hitHead: track(new THREE.BoxGeometry(0.52, 0.48, 0.52)),
     };
 
     const darkMat = track(
@@ -264,13 +266,16 @@ export class BotManager {
       hpBarBg.add(hpBarFill);
       root.add(hpBarBg);
 
+      const hitLegs = new THREE.Mesh(sharedGeos.hitLegs, invisibleHitMat);
+      hitLegs.position.set(0, 0.36, 0);
+      hitLegs.userData = { botId: def.id, hitZone: 'legs', headshot: false };
       const hitBody = new THREE.Mesh(sharedGeos.hitBody, invisibleHitMat);
-      hitBody.position.set(0, 0.72, 0);
-      hitBody.userData = { botId: def.id, headshot: false };
+      hitBody.position.set(0, 1.06, 0);
+      hitBody.userData = { botId: def.id, hitZone: 'body', headshot: false };
       const hitHead = new THREE.Mesh(sharedGeos.hitHead, invisibleHitMat);
       hitHead.position.set(0, 1.62, 0);
-      hitHead.userData = { botId: def.id, headshot: true };
-      bodyGroup.add(hitBody, hitHead);
+      hitHead.userData = { botId: def.id, hitZone: 'head', headshot: true };
+      bodyGroup.add(hitLegs, hitBody, hitHead);
 
       scene.add(root);
 
@@ -287,7 +292,7 @@ export class BotManager {
         hpBarBg,
         hpBarFill,
         muzzleNode,
-        hitBoxes: [hitBody, hitHead],
+        hitBoxes: [hitLegs, hitBody, hitHead],
         activeInPool: true,
         x: def.spawn.x,
         y: def.spawn.y,
@@ -311,9 +316,10 @@ export class BotManager {
         hasAttackToken: false,
       };
       this.bots.push(entity);
-      this.hitTargets.push({ botId: def.id, headshot: false, mesh: hitBody });
-      this.hitTargets.push({ botId: def.id, headshot: true, mesh: hitHead });
-      this.hitMeshes.push(hitBody, hitHead);
+      this.hitTargets.push({ botId: def.id, hitZone: 'legs', headshot: false, mesh: hitLegs });
+      this.hitTargets.push({ botId: def.id, hitZone: 'body', headshot: false, mesh: hitBody });
+      this.hitTargets.push({ botId: def.id, hitZone: 'head', headshot: true, mesh: hitHead });
+      this.hitMeshes.push(hitLegs, hitBody, hitHead);
     }
 
     this.applyActiveCount();

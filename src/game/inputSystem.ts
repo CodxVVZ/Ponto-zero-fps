@@ -37,6 +37,9 @@ export class InputSystem {
   public onPauseToggle?: () => void;
   public onMuteToggle?: () => void;
   public onQuickRestart?: () => void;
+  public onSwapWeapon?: () => void;
+  public onSelectSlot?: (slot: 'primary' | 'secondary') => void;
+  public onToggleZoom?: () => void;
   public onPointerLockChange?: (locked: boolean) => void;
   public onFirstInteract?: () => void;
   public isPlayingQuery?: () => boolean;
@@ -71,6 +74,14 @@ export class InputSystem {
       this.queuedReload = true;
     } else if ((code === 'KeyF' || code === 'KeyJ') && !e.repeat) {
       this.queuedFire = true;
+    } else if (code === 'KeyQ' && !e.repeat) {
+      this.onSwapWeapon?.();
+    } else if (code === 'Digit1' && !e.repeat) {
+      this.onSelectSlot?.('primary');
+    } else if (code === 'Digit2' && !e.repeat) {
+      this.onSelectSlot?.('secondary');
+    } else if ((code === 'KeyE' || code === 'KeyZ') && !e.repeat) {
+      this.onToggleZoom?.();
     }
     this.keys.add(code);
   };
@@ -117,6 +128,7 @@ export class InputSystem {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
     } else if (e.button === 2) {
+      this.onToggleZoom?.();
       this.mouseDragging = true;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;

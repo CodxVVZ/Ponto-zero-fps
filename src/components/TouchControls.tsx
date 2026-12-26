@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ArrowUp, Crosshair, RotateCw } from 'lucide-react';
+import { ArrowLeftRight, ArrowUp, Crosshair, Eye, RotateCw } from 'lucide-react';
 import { ControlsLayout } from '../game/settings';
 
 interface TouchControlsProps {
@@ -9,8 +9,13 @@ interface TouchControlsProps {
   onFireChange: (held: boolean) => void;
   onReload: () => void;
   onJump: () => void;
+  onAimToggle: () => void;
+  onSwapWeapon: () => void;
   isReloading: boolean;
   ammoEmpty: boolean;
+  zoomLevel: number;
+  zoomMagnification: number;
+  nextWeaponShort: string;
 }
 
 const JOYSTICK_MAX_RADIUS = 44;
@@ -22,8 +27,13 @@ export function TouchControls({
   onFireChange,
   onReload,
   onJump,
+  onAimToggle,
+  onSwapWeapon,
   isReloading,
   ammoEmpty,
+  zoomLevel,
+  zoomMagnification,
+  nextWeaponShort,
 }: TouchControlsProps) {
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
@@ -113,7 +123,7 @@ export function TouchControls({
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
       {/* Right-half invisible drag-to-aim touch surface */}
       <div
-        className="fixed top-14 bottom-0 right-0 left-[46%] pointer-events-auto"
+        className="fixed top-14 bottom-16 right-0 left-[46%] pointer-events-auto"
         style={{ touchAction: 'none' }}
         onPointerDown={handleLookDown}
         onPointerMove={handleLookMove}
@@ -123,7 +133,7 @@ export function TouchControls({
         aria-label="Área de mira"
       />
 
-      {/* Customizable Left Virtual Joystick */}
+      {/* Left Virtual Joystick */}
       <div
         className="fixed pointer-events-auto flex items-center justify-center rounded-full"
         style={{
@@ -162,7 +172,7 @@ export function TouchControls({
         />
       </div>
 
-      {/* Customizable Reload Button */}
+      {/* Reload Button */}
       <button
         type="button"
         tabIndex={-1}
@@ -182,7 +192,7 @@ export function TouchControls({
             ? 'rgba(240, 126, 66, 0.92)'
             : isReloading
               ? 'rgba(69, 181, 196, 0.7)'
-              : 'rgba(16, 23, 31, 0.76)',
+              : 'rgba(16, 23, 31, 0.78)',
           color: '#f7f3ea',
           border: `2px solid ${ammoEmpty ? '#ffd0a6' : 'rgba(255,255,255,0.28)'}`,
           touchAction: 'none',
@@ -192,7 +202,7 @@ export function TouchControls({
         <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">REC</span>
       </button>
 
-      {/* Customizable Jump Button */}
+      {/* Jump Button */}
       <button
         type="button"
         tabIndex={-1}
@@ -208,7 +218,7 @@ export function TouchControls({
           top: `${layout.jump.y}%`,
           transform: `translate(-50%, -50%) scale(${layout.jump.scale})`,
           opacity: layout.jump.opacity,
-          backgroundColor: 'rgba(16, 23, 31, 0.76)',
+          backgroundColor: 'rgba(16, 23, 31, 0.78)',
           color: '#f7f3ea',
           border: '2px solid rgba(255,255,255,0.28)',
           touchAction: 'none',
@@ -218,7 +228,63 @@ export function TouchControls({
         <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">PULAR</span>
       </button>
 
-      {/* Customizable Fire Button */}
+      {/* Aim / Zoom Button */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Mira e zoom"
+        data-testid="btn-aim"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onAimToggle();
+        }}
+        className="fixed pointer-events-auto w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
+        style={{
+          left: `${layout.aim.x}%`,
+          top: `${layout.aim.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.aim.scale})`,
+          opacity: layout.aim.opacity,
+          backgroundColor: zoomLevel > 0 ? 'rgba(31, 90, 106, 0.92)' : 'rgba(16, 23, 31, 0.78)',
+          color: zoomLevel > 0 ? '#5ef2d6' : '#f7f3ea',
+          border: `2px solid ${zoomLevel > 0 ? '#5ef2d6' : 'rgba(255,255,255,0.28)'}`,
+          touchAction: 'none',
+        }}
+      >
+        <Eye className="w-4 h-4" aria-hidden="true" />
+        <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5 font-mono-num">
+          {zoomLevel > 0 ? `${zoomMagnification.toFixed(1)}×` : 'MIRA'}
+        </span>
+      </button>
+
+      {/* Swap Weapon Button */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Trocar arma"
+        data-testid="btn-swap"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onSwapWeapon();
+        }}
+        className="fixed pointer-events-auto w-12 h-12 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
+        style={{
+          left: `${layout.swap.x}%`,
+          top: `${layout.swap.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.swap.scale})`,
+          opacity: layout.swap.opacity,
+          backgroundColor: 'rgba(16, 23, 31, 0.78)',
+          color: '#f7f3ea',
+          border: '2px solid rgba(255,255,255,0.26)',
+          touchAction: 'none',
+        }}
+      >
+        <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
+        <span className="text-[8px] font-bold leading-none mt-0.5 truncate max-w-[40px]">
+          {nextWeaponShort}
+        </span>
+      </button>
+
+      {/* Fire Button */}
       <button
         type="button"
         tabIndex={-1}

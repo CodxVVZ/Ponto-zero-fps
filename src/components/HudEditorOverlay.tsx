@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ArrowUp, Check, Crosshair, RotateCcw, RotateCw } from 'lucide-react';
+import { ArrowLeftRight, ArrowUp, Check, Crosshair, Eye, RotateCcw, RotateCw } from 'lucide-react';
 import {
   ButtonId,
   clampButtonItem,
@@ -18,6 +18,8 @@ const BUTTON_LABELS: Record<ButtonId, string> = {
   fire: 'Atirar',
   reload: 'Recarregar',
   jump: 'Pular',
+  aim: 'Mira/Zoom',
+  swap: 'Trocar',
 };
 
 export function HudEditorOverlay({ layout, onChange, onDone }: HudEditorOverlayProps) {
@@ -249,6 +251,58 @@ export function HudEditorOverlay({ layout, onChange, onDone }: HudEditorOverlayP
       >
         <ArrowUp className="w-4 h-4 pointer-events-none" />
         <span className="text-[9px] font-bold leading-none mt-0.5 pointer-events-none">PULAR</span>
+      </div>
+
+      {/* Draggable Aim */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="Mover botão mira"
+        data-testid="edit-aim"
+        onPointerDown={(e) => handlePointerDown('aim', e)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="fixed w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-grab active:cursor-grabbing"
+        style={{
+          left: `${layout.aim.x}%`,
+          top: `${layout.aim.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.aim.scale})`,
+          opacity: layout.aim.opacity,
+          backgroundColor: 'rgba(16, 23, 31, 0.84)',
+          color: '#f7f3ea',
+          border: `2.5px solid ${selected === 'aim' ? '#5ef2d6' : 'rgba(255,255,255,0.4)'}`,
+          touchAction: 'none',
+        }}
+      >
+        <Eye className="w-4 h-4 pointer-events-none" />
+        <span className="text-[9px] font-bold leading-none mt-0.5 pointer-events-none">MIRA</span>
+      </div>
+
+      {/* Draggable Swap */}
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="Mover botão trocar arma"
+        data-testid="edit-swap"
+        onPointerDown={(e) => handlePointerDown('swap', e)}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className="fixed w-12 h-12 rounded-full flex flex-col items-center justify-center cursor-grab active:cursor-grabbing"
+        style={{
+          left: `${layout.swap.x}%`,
+          top: `${layout.swap.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.swap.scale})`,
+          opacity: layout.swap.opacity,
+          backgroundColor: 'rgba(16, 23, 31, 0.84)',
+          color: '#f7f3ea',
+          border: `2.5px solid ${selected === 'swap' ? '#5ef2d6' : 'rgba(255,255,255,0.4)'}`,
+          touchAction: 'none',
+        }}
+      >
+        <ArrowLeftRight className="w-3.5 h-3.5 pointer-events-none" />
+        <span className="text-[8px] font-bold leading-none mt-0.5 pointer-events-none">TROCA</span>
       </div>
 
       {/* Draggable Fire */}
