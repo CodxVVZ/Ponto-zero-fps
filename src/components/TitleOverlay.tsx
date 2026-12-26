@@ -1,67 +1,124 @@
 import { useEffect } from 'react';
-import { Play } from 'lucide-react';
-import { formatTime } from '../game/rules';
+import { Lock, Maximize2, Minimize2, Settings, Target } from 'lucide-react';
 
 interface TitleOverlayProps {
   fps: number;
-  bestTime: number | null;
-  onStart: () => void;
+  showFps: boolean;
+  isFullscreen: boolean;
+  onStartTraining: () => void;
+  onOpenSettings: () => void;
+  onToggleFullscreen: () => void;
+  disabled?: boolean;
 }
 
-export function TitleOverlay({ fps, bestTime, onStart }: TitleOverlayProps) {
+export function TitleOverlay({
+  fps,
+  showFps,
+  isFullscreen,
+  onStartTraining,
+  onOpenSettings,
+  onToggleFullscreen,
+  disabled = false,
+}: TitleOverlayProps) {
   useEffect(() => {
+    if (disabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Enter' || e.code === 'Space') {
         e.preventDefault();
-        onStart();
+        onStartTraining();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onStart]);
+  }, [onStartTraining, disabled]);
 
   return (
     <div
       className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none safe-top safe-bottom safe-left safe-right"
       style={{
         background:
-          'linear-gradient(180deg, rgba(16,26,38,0.68) 0%, rgba(16,26,38,0.18) 38%, rgba(16,26,38,0.0) 64%, rgba(16,26,38,0.52) 100%)',
+          'linear-gradient(180deg, rgba(16,26,38,0.7) 0%, rgba(16,26,38,0.2) 38%, rgba(16,26,38,0.0) 62%, rgba(16,26,38,0.58) 100%)',
       }}
     >
-      {/* Top-right quiet FPS readout */}
-      <div className="flex justify-end items-start px-3 pt-1">
-        <div
-          className="font-mono-num text-xs font-bold tracking-wider px-2.5 py-1 rounded-sm"
-          style={{
-            backgroundColor: 'rgba(18, 25, 33, 0.8)',
-            color: '#d9e6ee',
-            border: '1px solid rgba(255,255,255,0.14)',
-          }}
-        >
-          {fps} FPS
+      {/* Top bar: Settings + Fullscreen + FPS counter */}
+      <div className="flex justify-between items-start px-3 pt-1">
+        <div className="flex items-center gap-1.5 pointer-events-auto">
+          <button
+            type="button"
+            data-testid="lobby-settings-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSettings();
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer active:scale-95"
+            style={{
+              backgroundColor: 'rgba(18, 25, 33, 0.85)',
+              color: '#e8eef2',
+              border: '1px solid rgba(255,255,255,0.18)',
+            }}
+          >
+            <Settings className="w-4 h-4" aria-hidden="true" />
+            Configurações
+          </button>
+
+          <button
+            type="button"
+            data-testid="lobby-fullscreen-btn"
+            aria-label={isFullscreen ? 'Sair da tela cheia' : 'Ativar tela cheia'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onToggleFullscreen();
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider cursor-pointer active:scale-95"
+            style={{
+              backgroundColor: isFullscreen ? 'rgba(31, 58, 71, 0.9)' : 'rgba(18, 25, 33, 0.85)',
+              color: isFullscreen ? '#5ef2d6' : '#e8eef2',
+              border: `1px solid ${isFullscreen ? 'rgba(94,242,214,0.45)' : 'rgba(255,255,255,0.18)'}`,
+            }}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Maximize2 className="w-4 h-4" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">{isFullscreen ? 'Sair' : 'Tela cheia'}</span>
+          </button>
         </div>
+
+        {showFps && (
+          <div
+            className="font-mono-num text-xs font-bold tracking-wider px-2.5 py-1 rounded-sm"
+            style={{
+              backgroundColor: 'rgba(18, 25, 33, 0.8)',
+              color: '#d9e6ee',
+              border: '1px solid rgba(255,255,255,0.14)',
+            }}
+            data-testid="lobby-fps"
+          >
+            {fps} FPS
+          </div>
+        )}
       </div>
 
-      {/* Upper negative-space title lockup & primary Start CTA — clear of central tower */}
-      <div className="flex flex-col items-center text-center px-4 mb-auto mt-0 sm:mt-2">
+      {/* Upper negative-space title lockup + mode cards */}
+      <div className="flex flex-col items-center text-center px-3 mb-auto mt-0 sm:mt-1">
         <svg
-          viewBox="0 0 360 96"
-          className="w-[240px] sm:w-[340px] h-auto mb-1.5 sm:mb-2 drop-shadow-[0_6px_16px_rgba(12,18,24,0.6)]"
+          viewBox="0 0 360 92"
+          className="w-[225px] sm:w-[330px] h-auto mb-1.5 sm:mb-2 drop-shadow-[0_6px_16px_rgba(12,18,24,0.65)]"
           role="img"
           aria-label="Ponto Zero"
         >
-          {/* Minimal tactical crosshair emblem integrated into title */}
           <g stroke="#f07e42" strokeWidth="3" fill="none">
-            <circle cx="44" cy="48" r="24" strokeOpacity="0.95" />
-            <circle cx="44" cy="48" r="6" fill="#f07e42" stroke="none" />
-            <line x1="44" y1="14" x2="44" y2="28" />
-            <line x1="44" y1="68" x2="44" y2="82" />
-            <line x1="10" y1="48" x2="24" y2="48" />
-            <line x1="64" y1="48" x2="78" y2="48" />
+            <circle cx="44" cy="46" r="24" strokeOpacity="0.95" />
+            <circle cx="44" cy="46" r="6" fill="#f07e42" stroke="none" />
+            <line x1="44" y1="12" x2="44" y2="26" />
+            <line x1="44" y1="66" x2="44" y2="80" />
+            <line x1="10" y1="46" x2="24" y2="46" />
+            <line x1="64" y1="46" x2="78" y2="46" />
           </g>
           <text
             x="92"
-            y="58"
+            y="56"
             fill="#f7f3ea"
             stroke="#101820"
             strokeWidth="5"
@@ -75,10 +132,10 @@ export function TitleOverlay({ fps, bestTime, onStart }: TitleOverlayProps) {
           >
             PONTO ZERO
           </text>
-          <line x1="92" y1="70" x2="344" y2="70" stroke="#45b5c4" strokeWidth="3" />
+          <line x1="92" y1="68" x2="344" y2="68" stroke="#45b5c4" strokeWidth="3" />
           <text
             x="94"
-            y="87"
+            y="84"
             fill="#eef4f8"
             stroke="#101820"
             strokeWidth="3"
@@ -90,19 +147,22 @@ export function TitleOverlay({ fps, bestTime, onStart }: TitleOverlayProps) {
               paintOrder: 'stroke fill',
             }}
           >
-            COMBATE TÁTICO · 3 ALVOS
+            SHOOTER TÁTICO · LOBBY
           </text>
         </svg>
 
-        <div className="flex flex-col items-center gap-1.5 mt-0.5 pointer-events-auto">
+        {/* Lobby mode selector — fits cleanly in landscape height */}
+        <div className="flex flex-wrap items-stretch justify-center gap-2 sm:gap-2.5 mt-1 pointer-events-auto max-w-2xl w-full">
+          {/* Primary unlocked mode: Treinamento */}
           <button
             type="button"
             data-start="true"
+            data-testid="lobby-training-btn"
             onClick={(e) => {
               e.currentTarget.blur();
-              onStart();
+              onStartTraining();
             }}
-            className="flex items-center gap-2.5 px-9 py-2.5 sm:py-3 text-base sm:text-lg font-display font-extrabold tracking-widest uppercase cursor-pointer transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 sm:py-3 font-display font-extrabold text-base sm:text-lg tracking-widest uppercase cursor-pointer transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             style={{
               backgroundColor: '#e0642f',
               color: '#fffaf4',
@@ -111,19 +171,40 @@ export function TitleOverlay({ fps, bestTime, onStart }: TitleOverlayProps) {
               borderRadius: '6px',
             }}
           >
-            <Play className="w-5 h-5 fill-current" aria-hidden="true" />
-            Jogar
+            <Target className="w-5 h-5" aria-hidden="true" />
+            Treinamento
           </button>
 
-          {bestTime !== null && (
-            <div className="text-xs font-mono-num hud-stroke" style={{ color: '#e6decb' }}>
-              Melhor tempo: {formatTime(bestTime)}
-            </div>
-          )}
+          {/* Locked modes */}
+          {(['Mata-Mata', 'Competitivo'] as const).map((modeLabel) => (
+            <button
+              key={modeLabel}
+              type="button"
+              disabled
+              aria-label={`${modeLabel} - Em breve`}
+              className="flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 text-left cursor-not-allowed"
+              style={{
+                backgroundColor: 'rgba(18, 25, 33, 0.9)',
+                color: '#c2d0d9',
+                border: '1px solid rgba(255,255,255,0.2)',
+                borderRadius: '6px',
+              }}
+            >
+              <Lock className="w-4 h-4 shrink-0" style={{ color: '#8498a7' }} aria-hidden="true" />
+              <div className="flex flex-col leading-tight">
+                <span className="font-display font-bold text-sm sm:text-base tracking-wide uppercase">
+                  {modeLabel}
+                </span>
+                <span className="text-[10px] font-bold uppercase tracking-wider" style={{ color: '#f0a66e' }}>
+                  Em breve
+                </span>
+              </div>
+            </button>
+          ))}
         </div>
       </div>
 
-      {/* Flat inline bottom control hint (single line on mobile & desktop) */}
+      {/* Bottom control hint */}
       <div
         className="text-center px-3 pb-1 text-[11px] sm:text-sm font-medium whitespace-nowrap truncate hud-stroke"
         style={{ color: '#e8e2d6' }}

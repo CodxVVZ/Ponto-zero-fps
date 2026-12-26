@@ -6,26 +6,60 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
+import { HudEditorOverlay } from './components/HudEditorOverlay';
 import { RotateOverlay } from './components/RotateOverlay';
+import { SettingsModal } from './components/SettingsModal';
 import { StatusModal } from './components/StatusModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
+import { TrainingPanel } from './components/TrainingPanel';
 import { GameEngine } from './game/gameEngine';
 import {
+  exitFullscreen,
+  isFullscreenActive,
   isPortraitViewport,
   readViewportSize,
   requestLandscapeFullscreen,
+  subscribeFullscreenChange,
 } from './game/orientation';
+import { ControlsLayout, GameSettings } from './game/settings';
+import { TrainingConfig } from './game/trainingTypes';
 import { HudSnapshot, INITIAL_HUD } from './game/types';
 
 function PontoZeroShell() {
+  const shellRef = useRef<HTMLElement | null>(null);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingHud, setEditingHud] = useState(false);
+  const [trainingPanelOpen, setTrainingPanelOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
+  const [fsNotice, setFsNotice] = useState<string | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() => {
     const vp = readViewportSize();
     return isPortraitViewport(vp.width, vp.height);
   });
+
+  const showFsNotice = useCallback((msg: string) => {
+    setFsNotice(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setFsNotice(null);
+      toastTimerRef.current = null;
+    }, 3600);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     const syncOrientation = () => {
@@ -40,6 +74,15 @@ function PontoZeroShell() {
       window.setTimeout(syncOrientation, 120);
     };
 
+    const unsubFs = subscribeFullscreenChange((active) => {
+      setIsFullscreen(active);
+      syncOrientation();
+      window.setTimeout(() => {
+        window.dispatchEvent(new Event('resize'));
+        syncOrientation();
+      }, 100);
+    });
+
     syncOrientation();
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', handleOrientation);
@@ -47,6 +90,7 @@ function PontoZeroShell() {
     screen.orientation?.addEventListener?.('change', handleOrientation);
 
     return () => {
+      unsubFs();
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', handleOrientation);
       window.visualViewport?.removeEventListener('resize', syncOrientation);
@@ -73,36 +117,111 @@ function PontoZeroShell() {
     };
   }, []);
 
-  const handleStart = useCallback(() => {
-    void requestLandscapeFullscreen().finally(() => {
-      engineRef.current?.startRound();
+  useEffect(() => {
+    engineRef.current?.setSettingsOpen(settingsOpen || editingHud);
+  }, [settingsOpen, editingHud]);
+
+  useEffect(() => {
+    engineRef.current?.setTrainingPanelOpen(trainingPanelOpen);
+  }, [trainingPanelOpen]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isFullscreenActive()) {
+      void exitFullscreen();
+      return;
+    }
+    void requestLandscapeFullscreen(shellRef.current).then((res) => {
+      setIsFullscreen(res.fullscreen);
+      if (!res.fullscreen) {
+        if (res.reason === 'unsupported') {
+          showFsNotice('Tela cheia indisponível neste navegador. Use "Adicionar à tela inicial".');
+        } else {
+          showFsNotice('Tela cheia bloqueada pelo navegador ou modo incorporado. Abra o link direto.');
+        }
+      }
+    });
+  }, [showFsNotice]);
+
+  const handleStartTraining = useCallback(() => {
+    // Call fullscreen synchronously inside the user gesture before state updates
+    const fsPromise = requestLandscapeFullscreen(shellRef.current);
+    setSettingsOpen(false);
+    setEditingHud(false);
+    setTrainingPanelOpen(false);
+    engineRef.current?.enterTraining();
+    void fsPromise.then((res) => {
+      setIsFullscreen(res.fullscreen);
     });
   }, []);
 
   const handleRotatePlay = useCallback(() => {
-    void requestLandscapeFullscreen().then(() => {
+    const fsPromise = requestLandscapeFullscreen(shellRef.current);
+    void fsPromise.then((res) => {
+      setIsFullscreen(res.fullscreen);
       const vp = readViewportSize();
       const portrait = isPortraitViewport(vp.width, vp.height);
       setIsPortrait(portrait);
       engineRef.current?.setOrientationPaused(portrait);
       if (!portrait && hud.phase === 'title') {
-        engineRef.current?.startRound();
+        engineRef.current?.enterTraining();
+      } else if (!res.fullscreen) {
+        showFsNotice('Tela cheia bloqueada pelo navegador. Gire o aparelho manualmente.');
       }
     });
-  }, [hud.phase]);
+  }, [hud.phase, showFsNotice]);
 
   const handleResume = useCallback(() => {
-    void requestLandscapeFullscreen();
+    void requestLandscapeFullscreen(shellRef.current);
+    setSettingsOpen(false);
+    setEditingHud(false);
     engineRef.current?.resumeRound();
   }, []);
 
   const handleRestart = useCallback(() => {
-    void requestLandscapeFullscreen();
+    void requestLandscapeFullscreen(shellRef.current);
+    setSettingsOpen(false);
+    setEditingHud(false);
+    setTrainingPanelOpen(false);
     engineRef.current?.restartRound();
   }, []);
 
-  const handleTitle = useCallback(() => engineRef.current?.goToTitle(), []);
-  const handleTogglePause = useCallback(() => engineRef.current?.togglePause(), []);
+  const handleReturnLobby = useCallback(() => {
+    setSettingsOpen(false);
+    setEditingHud(false);
+    setTrainingPanelOpen(false);
+    engineRef.current?.returnToLobby();
+  }, []);
+
+  const handleSettingsChange = useCallback((next: GameSettings) => {
+    engineRef.current?.applySettings(next);
+  }, []);
+
+  const handleLayoutChange = useCallback((nextLayout: ControlsLayout) => {
+    const current = engineRef.current?.getSettings();
+    if (!current) return;
+    engineRef.current?.applySettings({ ...current, controlsLayout: nextLayout });
+  }, []);
+
+  const handleTrainingConfigChange = useCallback((patch: Partial<TrainingConfig>) => {
+    engineRef.current?.applyTrainingConfig(patch);
+  }, []);
+
+  const handleResetTrainingBots = useCallback(() => {
+    engineRef.current?.resetTrainingBots();
+  }, []);
+
+  const handleTestSfx = useCallback(() => {
+    engineRef.current?.playTestSfx();
+  }, []);
+
+  const handleTogglePause = useCallback(() => {
+    if (trainingPanelOpen) {
+      setTrainingPanelOpen(false);
+      return;
+    }
+    engineRef.current?.togglePause();
+  }, [trainingPanelOpen]);
+
   const handleToggleMute = useCallback(() => engineRef.current?.toggleMute(), []);
   const handleMove = useCallback((x: number, y: number) => engineRef.current?.setTouchMove(x, y), []);
   const handleLookDelta = useCallback(
@@ -115,7 +234,8 @@ function PontoZeroShell() {
 
   return (
     <main
-      className="fixed inset-0 w-screen h-dvh overflow-hidden"
+      ref={shellRef}
+      className="fixed inset-0 w-screen h-dvh overflow-hidden bg-[#1c242b]"
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* Isolated WebGL canvas mount — always spans full viewport */}
@@ -128,26 +248,36 @@ function PontoZeroShell() {
       {!isPortrait && hud.phase === 'title' && (
         <TitleOverlay
           fps={hud.fps}
-          bestTime={hud.bestTime}
-          onStart={handleStart}
+          showFps={hud.showFps}
+          isFullscreen={isFullscreen}
+          onStartTraining={handleStartTraining}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onToggleFullscreen={handleToggleFullscreen}
+          disabled={settingsOpen || editingHud}
         />
       )}
 
       {!isPortrait && hud.phase === 'playing' && (
         <>
-          <TouchControls
-            onMove={handleMove}
-            onLookDelta={handleLookDelta}
-            onFireChange={handleFireChange}
-            onReload={handleReload}
-            onJump={handleJump}
-            isReloading={hud.isReloading}
-            ammoEmpty={hud.ammo === 0 && hud.reserve > 0}
-          />
+          {!trainingPanelOpen && !settingsOpen && !editingHud && (
+            <TouchControls
+              layout={hud.settings.controlsLayout}
+              onMove={handleMove}
+              onLookDelta={handleLookDelta}
+              onFireChange={handleFireChange}
+              onReload={handleReload}
+              onJump={handleJump}
+              isReloading={hud.isReloading}
+              ammoEmpty={hud.ammo === 0 && hud.reserve > 0 && !hud.trainingConfig.infiniteAmmo}
+            />
+          )}
           <GameHud
             hud={hud}
+            isFullscreen={isFullscreen}
             onTogglePause={handleTogglePause}
             onToggleMute={handleToggleMute}
+            onToggleFullscreen={handleToggleFullscreen}
+            onToggleTrainingPanel={() => setTrainingPanelOpen((prev) => !prev)}
           />
         </>
       )}
@@ -156,16 +286,51 @@ function PontoZeroShell() {
         <>
           <GameHud
             hud={hud}
+            isFullscreen={isFullscreen}
             onTogglePause={handleTogglePause}
             onToggleMute={handleToggleMute}
+            onToggleFullscreen={handleToggleFullscreen}
+            onToggleTrainingPanel={() => setTrainingPanelOpen((prev) => !prev)}
           />
-          <StatusModal
-            hud={hud}
-            onResume={handleResume}
-            onRestart={handleRestart}
-            onTitle={handleTitle}
-          />
+          {!settingsOpen && !editingHud && (
+            <StatusModal
+              hud={hud}
+              onResume={handleResume}
+              onRestart={handleRestart}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onTitle={handleReturnLobby}
+            />
+          )}
         </>
+      )}
+
+      {!isPortrait && trainingPanelOpen && hud.phase === 'playing' && !settingsOpen && !editingHud && (
+        <TrainingPanel
+          config={hud.trainingConfig}
+          stats={hud.trainingStats}
+          onChangeConfig={handleTrainingConfigChange}
+          onResetBots={handleResetTrainingBots}
+          onReturnLobby={handleReturnLobby}
+          onClose={() => setTrainingPanelOpen(false)}
+        />
+      )}
+
+      {!isPortrait && settingsOpen && !editingHud && (
+        <SettingsModal
+          settings={hud.settings}
+          onChange={handleSettingsChange}
+          onOpenHudEditor={() => setEditingHud(true)}
+          onTestSfx={handleTestSfx}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {!isPortrait && editingHud && (
+        <HudEditorOverlay
+          layout={hud.settings.controlsLayout}
+          onChange={handleLayoutChange}
+          onDone={() => setEditingHud(false)}
+        />
       )}
 
       {isPortrait && (
@@ -173,6 +338,21 @@ function PontoZeroShell() {
           phase={hud.phase}
           onPlayFullscreen={handleRotatePlay}
         />
+      )}
+
+      {fsNotice && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-md text-xs font-medium text-center max-w-[92vw] pointer-events-none"
+          style={{
+            backgroundColor: 'rgba(18, 25, 33, 0.94)',
+            color: '#f7f3ea',
+            border: '1px solid #f07e42',
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          {fsNotice}
+        </div>
       )}
     </main>
   );

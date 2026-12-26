@@ -1,3 +1,12 @@
+import { DEFAULT_SETTINGS, GameSettings } from './settings';
+import {
+  createInitialTrainingStats,
+  DEFAULT_TRAINING_CONFIG,
+  GameMode,
+  TrainingConfig,
+  TrainingStats,
+} from './trainingTypes';
+
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
 export type RoundOutcome = 'none' | 'victory' | 'defeat';
@@ -69,6 +78,7 @@ export interface BotConfig {
 }
 
 export interface HudSnapshot {
+  mode: GameMode;
   phase: GamePhase;
   outcome: RoundOutcome;
   hp: number;
@@ -98,6 +108,7 @@ export interface HudSnapshot {
   headshots: number;
   bestTime: number | null;
   muted: boolean;
+  showFps: boolean;
   isSoftwareGl: boolean;
   pointerLocked: boolean;
   hitMarkerAlpha: number;
@@ -107,6 +118,9 @@ export interface HudSnapshot {
   minimapPlayer: { x: number; z: number; yaw: number };
   minimapBots: Array<{ x: number; z: number; alive: boolean; archetype: BotArchetype }>;
   damageDirectionAngle: number | null;
+  settings: GameSettings;
+  trainingConfig: TrainingConfig;
+  trainingStats: TrainingStats;
 }
 
 export interface PlayerConfig {
@@ -199,6 +213,7 @@ export const BOT_CONFIGS: Record<BotArchetype, BotConfig> = {
 };
 
 export const INITIAL_HUD: HudSnapshot = {
+  mode: 'lobby',
   phase: 'title',
   outcome: 'none',
   hp: PLAYER_CONFIG.maxHp,
@@ -209,8 +224,8 @@ export const INITIAL_HUD: HudSnapshot = {
   reserve: CARBINE_CONFIG.reserveStart,
   isReloading: false,
   reloadProgress: 0,
-  botsAlive: 3,
-  botsTotal: 3,
+  botsAlive: DEFAULT_TRAINING_CONFIG.botCount,
+  botsTotal: DEFAULT_TRAINING_CONFIG.botCount,
   botStates: [],
   fps: 60,
   elapsedTime: 0,
@@ -221,6 +236,7 @@ export const INITIAL_HUD: HudSnapshot = {
   headshots: 0,
   bestTime: null,
   muted: false,
+  showFps: true,
   isSoftwareGl: false,
   pointerLocked: false,
   hitMarkerAlpha: 0,
@@ -230,4 +246,7 @@ export const INITIAL_HUD: HudSnapshot = {
   minimapPlayer: { x: 0, z: 16, yaw: 0 },
   minimapBots: [],
   damageDirectionAngle: null,
+  settings: DEFAULT_SETTINGS,
+  trainingConfig: DEFAULT_TRAINING_CONFIG,
+  trainingStats: createInitialTrainingStats(),
 };

@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import { ArrowUp, Crosshair, RotateCw } from 'lucide-react';
+import { ControlsLayout } from '../game/settings';
 
 interface TouchControlsProps {
+  layout: ControlsLayout;
   onMove: (x: number, y: number) => void;
   onLookDelta: (dxPx: number, dyPx: number) => void;
   onFireChange: (held: boolean) => void;
@@ -14,6 +16,7 @@ interface TouchControlsProps {
 const JOYSTICK_MAX_RADIUS = 44;
 
 export function TouchControls({
+  layout,
   onMove,
   onLookDelta,
   onFireChange,
@@ -22,17 +25,14 @@ export function TouchControls({
   isReloading,
   ammoEmpty,
 }: TouchControlsProps) {
-  // Left virtual joystick state
   const joyPointerId = useRef<number | null>(null);
   const joyOrigin = useRef({ x: 0, y: 0 });
   const [joyOffset, setJoyOffset] = useState({ x: 0, y: 0 });
   const [joyActive, setJoyActive] = useState(false);
 
-  // Right drag-to-aim state
   const lookPointerId = useRef<number | null>(null);
   const lookPrev = useRef({ x: 0, y: 0 });
 
-  // Fire button state
   const [firing, setFiring] = useState(false);
 
   const handleJoyDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -50,11 +50,13 @@ export function TouchControls({
     const dx = clientX - joyOrigin.current.x;
     const dy = clientY - joyOrigin.current.y;
     const dist = Math.hypot(dx, dy);
-    const clamped = Math.min(dist, JOYSTICK_MAX_RADIUS);
+    const maxR = JOYSTICK_MAX_RADIUS * layout.joystick.scale;
+    const clamped = Math.min(dist, maxR);
     const nx = dist > 1 ? dx / dist : 0;
     const ny = dist > 1 ? dy / dist : 0;
-    setJoyOffset({ x: nx * clamped, y: ny * clamped });
-    const norm = clamped / JOYSTICK_MAX_RADIUS;
+    const invScale = layout.joystick.scale > 0 ? 1 / layout.joystick.scale : 1;
+    setJoyOffset({ x: nx * clamped * invScale, y: ny * clamped * invScale });
+    const norm = maxR > 0 ? clamped / maxR : 0;
     onMove(nx * norm, ny * norm);
   };
 
@@ -74,7 +76,6 @@ export function TouchControls({
   };
 
   const handleLookDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    // Allow desktop mouse clicks to pass through to canvas if mouse button
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (lookPointerId.current !== null) return;
     lookPointerId.current = e.pointerId;
@@ -110,7 +111,7 @@ export function TouchControls({
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none">
-      {/* Right-half invisible drag-to-aim touch surface (behind action buttons) */}
+      {/* Right-half invisible drag-to-aim touch surface */}
       <div
         className="fixed top-14 bottom-0 right-0 left-[46%] pointer-events-auto"
         style={{ touchAction: 'none' }}
@@ -122,12 +123,16 @@ export function TouchControls({
         aria-label="Área de mira"
       />
 
-      {/* Left virtual joystick — bottom-left corner */}
+      {/* Customizable Left Virtual Joystick */}
       <div
-        className="fixed left-4 bottom-3 sm:bottom-5 safe-left safe-bottom pointer-events-auto flex items-center justify-center rounded-full"
+        className="fixed pointer-events-auto flex items-center justify-center rounded-full"
         style={{
+          left: `${layout.joystick.x}%`,
+          top: `${layout.joystick.y}%`,
           width: 112,
           height: 112,
+          transform: `translate(-50%, -50%) scale(${layout.joystick.scale})`,
+          opacity: layout.joystick.opacity,
           backgroundColor: joyActive ? 'rgba(16, 23, 31, 0.56)' : 'rgba(16, 23, 31, 0.4)',
           border: `2px solid ${joyActive ? 'rgba(94, 242, 214, 0.72)' : 'rgba(255, 255, 255, 0.28)'}`,
           touchAction: 'none',
@@ -157,77 +162,87 @@ export function TouchControls({
         />
       </div>
 
-      {/* Right thumb action cluster — bottom-right corner */}
-      <div className="fixed right-4 bottom-3 sm:bottom-5 safe-right safe-bottom pointer-events-none flex items-end gap-2.5">
-        <div className="flex flex-col gap-2 items-center pointer-events-none">
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Recarregar arma"
-            data-testid="btn-reload"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onReload();
-            }}
-            className="pointer-events-auto w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
-            style={{
-              backgroundColor: ammoEmpty
-                ? 'rgba(240, 126, 66, 0.92)'
-                : isReloading
-                  ? 'rgba(69, 181, 196, 0.7)'
-                  : 'rgba(16, 23, 31, 0.76)',
-              color: '#f7f3ea',
-              border: `2px solid ${ammoEmpty ? '#ffd0a6' : 'rgba(255,255,255,0.28)'}`,
-              touchAction: 'none',
-            }}
-          >
-            <RotateCw className="w-4 h-4" aria-hidden="true" />
-            <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">REC</span>
-          </button>
+      {/* Customizable Reload Button */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Recarregar arma"
+        data-testid="btn-reload"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onReload();
+        }}
+        className="fixed pointer-events-auto w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
+        style={{
+          left: `${layout.reload.x}%`,
+          top: `${layout.reload.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.reload.scale})`,
+          opacity: layout.reload.opacity,
+          backgroundColor: ammoEmpty
+            ? 'rgba(240, 126, 66, 0.92)'
+            : isReloading
+              ? 'rgba(69, 181, 196, 0.7)'
+              : 'rgba(16, 23, 31, 0.76)',
+          color: '#f7f3ea',
+          border: `2px solid ${ammoEmpty ? '#ffd0a6' : 'rgba(255,255,255,0.28)'}`,
+          touchAction: 'none',
+        }}
+      >
+        <RotateCw className="w-4 h-4" aria-hidden="true" />
+        <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">REC</span>
+      </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="Pular"
-            data-testid="btn-jump"
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              onJump();
-            }}
-            className="pointer-events-auto w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
-            style={{
-              backgroundColor: 'rgba(16, 23, 31, 0.76)',
-              color: '#f7f3ea',
-              border: '2px solid rgba(255,255,255,0.28)',
-              touchAction: 'none',
-            }}
-          >
-            <ArrowUp className="w-4 h-4" aria-hidden="true" />
-            <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">PULAR</span>
-          </button>
-        </div>
+      {/* Customizable Jump Button */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Pular"
+        data-testid="btn-jump"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onJump();
+        }}
+        className="fixed pointer-events-auto w-13 h-13 rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-90"
+        style={{
+          left: `${layout.jump.x}%`,
+          top: `${layout.jump.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.jump.scale})`,
+          opacity: layout.jump.opacity,
+          backgroundColor: 'rgba(16, 23, 31, 0.76)',
+          color: '#f7f3ea',
+          border: '2px solid rgba(255,255,255,0.28)',
+          touchAction: 'none',
+        }}
+      >
+        <ArrowUp className="w-4 h-4" aria-hidden="true" />
+        <span className="text-[9px] font-bold tracking-wide leading-none mt-0.5">PULAR</span>
+      </button>
 
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label="Atirar"
-          data-testid="btn-fire"
-          onPointerDown={handleFireDown}
-          onPointerUp={handleFireUp}
-          onPointerCancel={handleFireUp}
-          className="pointer-events-auto w-[76px] h-[76px] rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-95 mb-0.5"
-          style={{
-            backgroundColor: firing ? 'rgba(255, 118, 56, 0.96)' : 'rgba(224, 100, 47, 0.88)',
-            color: '#fffaf4',
-            border: `2.5px solid ${firing ? '#fff2cc' : '#f7a278'}`,
-            boxShadow: '0 6px 18px rgba(12, 18, 24, 0.45)',
-            touchAction: 'none',
-          }}
-        >
-          <Crosshair className="w-7 h-7" aria-hidden="true" />
-          <span className="text-[9.5px] font-extrabold tracking-wider leading-none mt-0.5">ATIRAR</span>
-        </button>
-      </div>
+      {/* Customizable Fire Button */}
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Atirar"
+        data-testid="btn-fire"
+        onPointerDown={handleFireDown}
+        onPointerUp={handleFireUp}
+        onPointerCancel={handleFireUp}
+        className="fixed pointer-events-auto w-[76px] h-[76px] rounded-full flex flex-col items-center justify-center cursor-pointer active:scale-95"
+        style={{
+          left: `${layout.fire.x}%`,
+          top: `${layout.fire.y}%`,
+          transform: `translate(-50%, -50%) scale(${layout.fire.scale})`,
+          opacity: layout.fire.opacity,
+          backgroundColor: firing ? 'rgba(255, 118, 56, 0.96)' : 'rgba(224, 100, 47, 0.88)',
+          color: '#fffaf4',
+          border: `2.5px solid ${firing ? '#fff2cc' : '#f7a278'}`,
+          boxShadow: '0 6px 18px rgba(12, 18, 24, 0.45)',
+          touchAction: 'none',
+        }}
+      >
+        <Crosshair className="w-7 h-7" aria-hidden="true" />
+        <span className="text-[9.5px] font-extrabold tracking-wider leading-none mt-0.5">ATIRAR</span>
+      </button>
     </div>
   );
 }

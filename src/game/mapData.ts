@@ -41,36 +41,95 @@ export interface BotSpawnDef {
 
 export const BOT_SPAWNS: BotSpawnDef[] = [
   {
-    id: 'bot-patrol',
+    id: 'bot-1',
     archetype: 'patrol',
-    spawn: { x: -10.5, y: 0, z: -2.0 },
+    spawn: { x: -7.5, y: 0, z: -2.0 },
     patrol: [
-      { x: -11.5, y: 0, z: 2.0 },
-      { x: -11.5, y: 0, z: -8.0 },
-      { x: -6.0, y: 0, z: -12.0 },
-      { x: -4.5, y: 0, z: -3.5 },
+      { x: -7.5, y: 0, z: 2.5 },
+      { x: -3.5, y: 0, z: 2.5 },
+      { x: -7.5, y: 0, z: -6.5 },
     ],
   },
   {
-    id: 'bot-marksman',
+    id: 'bot-2',
     archetype: 'marksman',
     spawn: { x: 0.0, y: 0, z: -13.8 },
     patrol: [
-      { x: -5.5, y: 0, z: -14.5 },
-      { x: 5.5, y: 0, z: -14.5 },
-      { x: 9.5, y: 0, z: -11.5 },
-      { x: 0.0, y: 0, z: -15.0 },
+      { x: -5.5, y: 0, z: -14.8 },
+      { x: 5.5, y: 0, z: -14.8 },
     ],
   },
   {
-    id: 'bot-heavy',
+    id: 'bot-3',
     archetype: 'heavy',
-    spawn: { x: 10.5, y: 0, z: -4.0 },
+    spawn: { x: 7.5, y: 0, z: -2.5 },
     patrol: [
-      { x: 11.5, y: 0, z: 4.0 },
-      { x: 6.5, y: 0, z: 4.5 },
-      { x: 11.5, y: 0, z: -7.5 },
-      { x: 6.2, y: 0, z: -8.5 },
+      { x: 7.5, y: 0, z: 2.0 },
+      { x: 3.5, y: 0, z: 1.5 },
+      { x: 7.5, y: 0, z: -7.0 },
+    ],
+  },
+  {
+    id: 'bot-4',
+    archetype: 'patrol',
+    spawn: { x: -2.4, y: 0, z: 1.8 },
+    patrol: [
+      { x: -6.5, y: 0, z: 2.0 },
+      { x: -1.5, y: 0, z: 2.0 },
+    ],
+  },
+  {
+    id: 'bot-5',
+    archetype: 'heavy',
+    spawn: { x: 2.4, y: 0, z: 1.4 },
+    patrol: [
+      { x: 1.5, y: 0, z: 1.4 },
+      { x: 6.5, y: 0, z: 1.4 },
+    ],
+  },
+  {
+    id: 'bot-6',
+    archetype: 'marksman',
+    spawn: { x: -4.2, y: 0, z: -7.5 },
+    patrol: [
+      { x: -7.5, y: 0, z: -7.5 },
+      { x: -2.2, y: 0, z: -7.5 },
+    ],
+  },
+  {
+    id: 'bot-7',
+    archetype: 'patrol',
+    spawn: { x: 4.2, y: 0, z: -7.5 },
+    patrol: [
+      { x: 2.2, y: 0, z: -7.5 },
+      { x: 7.5, y: 0, z: -7.5 },
+    ],
+  },
+  {
+    id: 'bot-8',
+    archetype: 'marksman',
+    spawn: { x: -11.5, y: 0, z: -13.0 },
+    patrol: [
+      { x: -13.5, y: 0, z: -12.5 },
+      { x: -8.5, y: 0, z: -15.0 },
+    ],
+  },
+  {
+    id: 'bot-9',
+    archetype: 'heavy',
+    spawn: { x: 11.5, y: 0, z: -13.0 },
+    patrol: [
+      { x: 13.5, y: 0, z: -12.5 },
+      { x: 8.5, y: 0, z: -15.0 },
+    ],
+  },
+  {
+    id: 'bot-10',
+    archetype: 'patrol',
+    spawn: { x: 0.0, y: 0, z: -8.8 },
+    patrol: [
+      { x: -4.0, y: 0, z: -9.5 },
+      { x: 4.0, y: 0, z: -9.5 },
     ],
   },
 ];

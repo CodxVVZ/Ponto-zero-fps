@@ -5,18 +5,33 @@ import { BotManager } from './botSystem';
 import { InputSystem } from './inputSystem';
 import { buildTacticalMap, BuiltMap } from './mapBuilder';
 import { MAP_COLLIDERS, PLAYER_SPAWN } from './mapData';
+import { computeResponsiveFov, isPortraitViewport, readViewportSize } from './orientation';
 import { ParticlePool } from './particles';
 import { clampDt, findClosestWallHit, PlayerMoveState, stepPlayerPhysics } from './physics';
 import {
   applyDamage,
   computeShotDamage,
   createWeaponState,
-  evaluateRoundOutcome,
   startReload,
   tickWeapon,
   tryFireWeapon,
 } from './rules';
+import {
+  GameSettings,
+  GRAPHICS_PRESETS,
+  loadSettings,
+  sanitizeSettings,
+  saveSettings,
+} from './settings';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
+import {
+  clampBotCount,
+  createInitialTrainingStats,
+  DEFAULT_TRAINING_CONFIG,
+  GameMode,
+  TrainingConfig,
+  TrainingStats,
+} from './trainingTypes';
 import {
   CARBINE_CONFIG,
   GamePhase,
@@ -25,7 +40,6 @@ import {
   RoundOutcome,
   WeaponState,
 } from './types';
-import { computeResponsiveFov, isPortraitViewport, readViewportSize } from './orientation';
 import { WeaponViewModel } from './weaponSystem';
 
 const BEST_TIME_STORAGE_KEY = 'ponto_zero_best_time_v1';
@@ -77,6 +91,8 @@ export class GameEngine {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly fog: THREE.FogExp2;
   private readonly textures: ProceduralTextureSet;
   private readonly map: BuiltMap;
   private readonly weapon: WeaponViewModel;
@@ -86,8 +102,14 @@ export class GameEngine {
   private readonly isSoftwareGl: boolean;
   private readonly resizeObserver: ResizeObserver;
 
+  private mode: GameMode = 'lobby';
   private phase: GamePhase = 'title';
   private outcome: RoundOutcome = 'none';
+  private settings: GameSettings = loadSettings();
+  private trainingConfig: TrainingConfig = { ...DEFAULT_TRAINING_CONFIG };
+  private trainingStats: TrainingStats = createInitialTrainingStats();
+  private pendingDefeatDelay = 0;
+
   private player: PlayerMoveState = {
     x: PLAYER_SPAWN.position.x,
     y: PLAYER_SPAWN.position.y,
@@ -116,9 +138,10 @@ export class GameEngine {
   private damageDirTimer = 0;
   private footstepDist = 0;
   private pointerLocked = false;
-  private pendingDefeatDelay = 0;
   private orientationBlocked = false;
   private pausedByOrientation = false;
+  private settingsOpen = false;
+  private trainingPanelOpen = false;
 
   private frameId = 0;
   private disposed = false;
@@ -140,6 +163,7 @@ export class GameEngine {
     autostart: boolean,
   ) {
     this.isSoftwareGl = detectSoftwareWebGL();
+    const preset = GRAPHICS_PRESETS[this.settings.graphicsQuality];
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !this.isSoftwareGl,
@@ -149,12 +173,16 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    // Mobile-first DPR cap: 1.0 on software WebGL, <= 1.5 on phones/desktop for silky FPS
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.dprCap),
+    );
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && preset.shadows;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
-    const vp = readViewportSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    const vp = readViewportSize(
+      container.clientWidth || window.innerWidth,
+      container.clientHeight || window.innerHeight,
+    );
     const width = Math.max(1, container.clientWidth || vp.width);
     const height = Math.max(1, container.clientHeight || vp.height);
     this.orientationBlocked = isPortraitViewport(width, height);
@@ -169,46 +197,64 @@ export class GameEngine {
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures(this.renderer);
     this.scene.background = this.textures.skyGradient;
-    this.scene.fog = new THREE.FogExp2(0xd9ccb4, 0.0115);
+    this.fog = new THREE.FogExp2(0xd9ccb4, preset.fogDensity);
+    this.scene.fog = this.fog;
 
-    // Mandatory lightweight studio PMREM environment so weapon metal reflects naturally
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(72, width / height, 0.1, 180);
+    this.camera = new THREE.PerspectiveCamera(
+      computeResponsiveFov(width, height),
+      width / height,
+      0.1,
+      preset.cameraFar,
+    );
     this.scene.add(this.camera);
 
-    // 2-point sunlit desert rig: warm directional key + cool sky/warm sand hemisphere fill
     const hemi = new THREE.HemisphereLight(0x9fc5e8, 0xc29e74, 0.92);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.65);
-    sun.position.set(22, 34, 18);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 1.65);
+    this.sunLight.position.set(22, 34, 18);
     if (!this.isSoftwareGl) {
-      sun.castShadow = true;
-      sun.shadow.mapSize.set(1024, 1024);
-      sun.shadow.camera.near = 6;
-      sun.shadow.camera.far = 92;
+      this.sunLight.castShadow = preset.shadows;
+      this.sunLight.shadow.mapSize.set(1024, 1024);
+      this.sunLight.shadow.camera.near = 6;
+      this.sunLight.shadow.camera.far = 92;
       const d = 26;
-      sun.shadow.camera.left = -d;
-      sun.shadow.camera.right = d;
-      sun.shadow.camera.top = d;
-      sun.shadow.camera.bottom = -d;
-      sun.shadow.bias = -0.0005;
-      sun.shadow.normalBias = 0.025;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.bias = -0.0005;
+      this.sunLight.shadow.normalBias = 0.025;
     }
-    this.scene.add(sun);
+    this.scene.add(this.sunLight);
 
-    this.map = buildTacticalMap(this.textures, !this.isSoftwareGl);
+    this.map = buildTacticalMap(this.textures, !this.isSoftwareGl && preset.shadows);
     this.scene.add(this.map.group);
 
     this.weapon = new WeaponViewModel(this.camera);
     this.weapon.setAspect(width / height);
-    this.camera.fov = computeResponsiveFov(width, height);
-    this.camera.updateProjectionMatrix();
-    this.bots = new BotManager(this.scene, this.textures.contactShadow, !this.isSoftwareGl);
+    this.bots = new BotManager(
+      this.scene,
+      this.textures.contactShadow,
+      !this.isSoftwareGl && preset.shadows,
+    );
+    this.bots.configureTraining({
+      botCount: this.trainingConfig.botCount,
+      behavior: this.trainingConfig.behavior,
+      immortal: this.trainingConfig.immortalBots,
+    });
     this.particles = new ParticlePool(this.scene);
+
+    this.sound.setVolumes({
+      master: this.settings.masterVolume,
+      sfx: this.settings.sfxVolume,
+      music: this.settings.musicVolume,
+      muted: this.settings.muted,
+    });
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -226,9 +272,17 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
 
     this.input.attach(container);
-    this.input.isPlayingQuery = () => this.phase === 'playing';
+    this.input.isPlayingQuery = () =>
+      this.phase === 'playing' && !this.settingsOpen && !this.trainingPanelOpen && !this.orientationBlocked;
     this.input.onFirstInteract = () => this.sound.unlock();
     this.input.onPauseToggle = () => {
+      if (this.orientationBlocked) return;
+      if (this.settingsOpen) return;
+      if (this.trainingPanelOpen) {
+        this.trainingPanelOpen = false;
+        this.emitHud();
+        return;
+      }
       if (this.phase === 'playing') this.setPhase('paused');
       else if (this.phase === 'paused') this.setPhase('playing');
     };
@@ -240,7 +294,6 @@ export class GameEngine {
 
     this.onResizeBound = () => this.handleResize();
     this.onOrientationBound = () => {
-      // Orientation change can settle after 1-2 frames on mobile browsers
       this.handleResize();
       window.setTimeout(() => {
         if (!this.disposed) this.handleResize();
@@ -255,8 +308,9 @@ export class GameEngine {
     screen.orientation?.addEventListener?.('change', this.onOrientationBound);
 
     if (autostart) {
-      this.startRound();
+      this.enterTraining();
     } else {
+      this.mode = 'lobby';
       this.setPhase('title');
       this.positionTitleCamera(0);
     }
@@ -266,8 +320,89 @@ export class GameEngine {
     this.tick();
   }
 
+  public getSettings(): GameSettings {
+    return this.settings;
+  }
+
+  public applySettings(next: GameSettings): void {
+    const clean = sanitizeSettings(next);
+    const prevQuality = this.settings.graphicsQuality;
+    this.settings = clean;
+    saveSettings(clean);
+
+    this.sound.setVolumes({
+      master: clean.masterVolume,
+      sfx: clean.sfxVolume,
+      music: clean.musicVolume,
+      muted: clean.muted,
+    });
+
+    if (prevQuality !== clean.graphicsQuality) {
+      const preset = GRAPHICS_PRESETS[clean.graphicsQuality];
+      this.camera.far = preset.cameraFar;
+      this.camera.updateProjectionMatrix();
+      this.fog.density = preset.fogDensity;
+      if (!this.isSoftwareGl) {
+        this.renderer.shadowMap.enabled = preset.shadows;
+        this.sunLight.castShadow = preset.shadows;
+        this.bots.setCastShadows(preset.shadows);
+      }
+      this.handleResize();
+    }
+
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public applyTrainingConfig(patch: Partial<TrainingConfig>): void {
+    this.trainingConfig = {
+      ...this.trainingConfig,
+      ...patch,
+      botCount: clampBotCount(patch.botCount ?? this.trainingConfig.botCount),
+    };
+    this.bots.configureTraining({
+      botCount: this.trainingConfig.botCount,
+      behavior: this.trainingConfig.behavior,
+      immortal: this.trainingConfig.immortalBots,
+    });
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public setSettingsOpen(open: boolean): void {
+    this.settingsOpen = open;
+    if (open) this.input.clearAll();
+  }
+
+  public setTrainingPanelOpen(open: boolean): void {
+    this.trainingPanelOpen = open;
+    if (open) this.input.clearAll();
+  }
+
+  public resetTrainingBots(): void {
+    this.sound.unlock();
+    this.bots.reset();
+    this.bots.configureTraining({
+      botCount: this.trainingConfig.botCount,
+      behavior: this.trainingConfig.behavior,
+      immortal: this.trainingConfig.immortalBots,
+    });
+    this.trainingStats = createInitialTrainingStats();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public playTestSfx(): void {
+    this.sound.unlock();
+    this.sound.playHitMarker(true);
+  }
+
   private handleResize(): void {
-    const vp = readViewportSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+    const preset = GRAPHICS_PRESETS[this.settings.graphicsQuality];
+    const vp = readViewportSize(
+      this.container.clientWidth || window.innerWidth,
+      this.container.clientHeight || window.innerHeight,
+    );
     const w = Math.max(1, this.container.clientWidth || vp.width);
     const h = Math.max(1, this.container.clientHeight || vp.height);
     const aspect = w / h;
@@ -275,7 +410,9 @@ export class GameEngine {
     this.camera.fov = computeResponsiveFov(w, h);
     this.camera.updateProjectionMatrix();
     this.weapon.setAspect(aspect);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(
+      this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.dprCap),
+    );
     this.renderer.setSize(w, h, true);
   }
 
@@ -285,6 +422,7 @@ export class GameEngine {
 
     if (isPortrait) {
       this.input.clearAll();
+      this.sound.setMusicPlaying(false);
       if (this.phase === 'playing') {
         this.pausedByOrientation = true;
         this.setPhase('paused');
@@ -299,6 +437,7 @@ export class GameEngine {
   private setPhase(phase: GamePhase): void {
     this.phase = phase;
     document.body.dataset.state = phase;
+    this.sound.setMusicPlaying(phase === 'playing' && !this.orientationBlocked);
     if (phase !== 'playing') {
       this.input.clearAll();
       if (document.pointerLockElement) {
@@ -310,9 +449,16 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public startRound(): void {
+  public enterTraining(): void {
     this.sound.unlock();
+    this.mode = 'training';
+    this.trainingStats = createInitialTrainingStats();
     this.resetRoundState();
+    this.bots.configureTraining({
+      botCount: this.trainingConfig.botCount,
+      behavior: this.trainingConfig.behavior,
+      immortal: this.trainingConfig.immortalBots,
+    });
     if (this.orientationBlocked) {
       this.pausedByOrientation = true;
       this.setPhase('paused');
@@ -320,32 +466,38 @@ export class GameEngine {
       this.pausedByOrientation = false;
       this.setPhase('playing');
     }
+  }
+
+  public returnToLobby(): void {
+    this.pausedByOrientation = false;
+    this.trainingPanelOpen = false;
+    this.mode = 'lobby';
+    this.bots.configureTraining({
+      botCount: 5,
+      behavior: 'walk',
+      immortal: true,
+    });
+    this.resetRoundState();
+    this.setPhase('title');
+  }
+
+  public startRound(): void {
+    this.enterTraining();
   }
 
   public restartRound(): void {
-    this.sound.unlock();
-    this.resetRoundState();
-    if (this.orientationBlocked) {
-      this.pausedByOrientation = true;
-      this.setPhase('paused');
-    } else {
-      this.pausedByOrientation = false;
-      this.setPhase('playing');
-    }
+    this.enterTraining();
   }
 
   public resumeRound(): void {
-    if (this.phase !== 'paused') return;
-    if (this.orientationBlocked) return;
+    if (this.phase !== 'paused' || this.orientationBlocked) return;
     this.sound.unlock();
     this.pausedByOrientation = false;
     this.setPhase('playing');
   }
 
   public goToTitle(): void {
-    this.pausedByOrientation = false;
-    this.resetRoundState();
-    this.setPhase('title');
+    this.returnToLobby();
   }
 
   public togglePause(): void {
@@ -361,9 +513,10 @@ export class GameEngine {
 
   public toggleMute(): void {
     this.sound.unlock();
-    this.sound.toggleMute();
-    this.lastEmitForce = true;
-    this.emitHud();
+    this.applySettings({
+      ...this.settings,
+      muted: !this.settings.muted,
+    });
   }
 
   public triggerJump(): void {
@@ -381,7 +534,11 @@ export class GameEngine {
   }
 
   public addTouchLook(dxPx: number, dyPx: number): void {
-    this.input.addTouchLook(dxPx, dyPx, PLAYER_CONFIG.lookSensitivityTouch);
+    this.input.addTouchLook(
+      dxPx,
+      dyPx,
+      PLAYER_CONFIG.lookSensitivityTouch * this.settings.sensitivity,
+    );
   }
 
   public setTouchFire(held: boolean): void {
@@ -420,7 +577,7 @@ export class GameEngine {
   }
 
   private positionTitleCamera(dt: number): void {
-    this.titleOrbitAngle += dt * 0.14;
+    this.titleOrbitAngle += dt * 0.12;
     const radius = 22.5;
     const cx = Math.sin(this.titleOrbitAngle) * radius;
     const cz = -2.5 + Math.cos(this.titleOrbitAngle) * radius;
@@ -451,6 +608,11 @@ export class GameEngine {
   private performPlayerShot(): void {
     const res = tryFireWeapon(this.weaponState, CARBINE_CONFIG);
     if (res === 'empty') {
+      if (this.trainingConfig.infiniteAmmo) {
+        this.weaponState.ammo = CARBINE_CONFIG.magazineSize;
+        this.weaponState.reserve = CARBINE_CONFIG.reserveStart;
+        return;
+      }
       if (startReload(this.weaponState, CARBINE_CONFIG)) {
         this.sound.playReloadStart();
         this.lastEmitForce = true;
@@ -461,15 +623,20 @@ export class GameEngine {
     }
     if (res !== 'fired') return;
 
+    // Keep mag full cleanly when infiniteAmmo is active
+    if (this.trainingConfig.infiniteAmmo) {
+      this.weaponState.ammo = CARBINE_CONFIG.magazineSize;
+      this.weaponState.reserve = CARBINE_CONFIG.reserveStart;
+    }
+
+    this.trainingStats.shotsFired += 1;
     this.sound.playPlayerShot();
     this.weapon.triggerShot();
-    this.trauma = Math.min(1, this.trauma + 0.16);
+    this.trauma = Math.min(1, this.trauma + 0.14);
     this.lastEmitForce = true;
 
-    // Auto-reload when magazine hits zero on final round? Let's keep tactical feel: player presses Reload or taps fire again.
     _rayOrigin.copy(this.camera.position);
     this.camera.getWorldDirection(_rayDir);
-    // Tiny hip-fire spread
     const spread = CARBINE_CONFIG.hipSpreadRad;
     _rayDir.x += (Math.random() * 2 - 1) * spread;
     _rayDir.y += (Math.random() * 2 - 1) * spread;
@@ -502,7 +669,12 @@ export class GameEngine {
 
       if (dmgResult) {
         this.weaponState.shotsHit += 1;
-        if (headshot) this.weaponState.headshots += 1;
+        this.trainingStats.shotsHit += 1;
+        this.trainingStats.damageDealt += dmg;
+        if (headshot) {
+          this.weaponState.headshots += 1;
+          this.trainingStats.headshots += 1;
+        }
         this.hitMarkerTimer = 0.18;
         this.hitMarkerHeadshot = headshot;
         this.sound.playHitMarker(headshot);
@@ -516,16 +688,20 @@ export class GameEngine {
           dmgResult.eliminated ? 1.25 : 0.9,
         );
         if (dmgResult.eliminated) {
+          this.trainingStats.kills += 1;
           this.sound.playBotEliminated();
-          this.hitstopTimer = 0.045;
-          this.trauma = Math.min(1, this.trauma + 0.26);
-          if (this.bots.aliveCount() === 0) {
-            this.finishRound('victory');
+          this.hitstopTimer = 0.04;
+          this.trauma = Math.min(1, this.trauma + 0.22);
+          if (this.bots.aliveCount() === 0 && !this.trainingConfig.immortalBots) {
+            if (this.bestTime === null || this.elapsedTime < this.bestTime) {
+              this.bestTime = this.elapsedTime;
+              writeBestTime(this.elapsedTime);
+            }
+            this.sound.playVictory();
           }
         }
       }
     } else {
-      // Wall / ground impact sparks
       _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, wallDist);
       this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
       if (wallDist < CARBINE_CONFIG.range - 0.5) {
@@ -534,22 +710,7 @@ export class GameEngine {
     }
   }
 
-  private finishRound(outcome: RoundOutcome): void {
-    this.outcome = outcome;
-    if (outcome === 'victory') {
-      this.sound.playVictory();
-      if (this.bestTime === null || this.elapsedTime < this.bestTime) {
-        this.bestTime = this.elapsedTime;
-        writeBestTime(this.elapsedTime);
-      }
-    } else if (outcome === 'defeat') {
-      this.sound.playDefeat();
-    }
-    this.setPhase('gameover');
-  }
-
   private updateSimulation(dt: number): void {
-    // Rotate central radar dish continuously
     this.map.radarDish.rotation.y += dt * 0.65;
 
     if (this.phase === 'title') {
@@ -571,7 +732,6 @@ export class GameEngine {
       return;
     }
 
-    // Active playing phase
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
     this.damageFlashTimer = Math.max(0, this.damageFlashTimer - dt);
     this.damageDirTimer = Math.max(0, this.damageDirTimer - dt);
@@ -579,7 +739,6 @@ export class GameEngine {
     this.trauma = Math.max(0, this.trauma - dt * 2.2);
     this.hpGhost += (this.hp - this.hpGhost) * (1 - Math.exp(-5 * dt));
 
-    // Hitstop freezes physics briefly on elimination while keeping shake/flashes alive
     if (this.hitstopTimer > 0) {
       this.hitstopTimer -= dt;
       this.syncCamera();
@@ -589,22 +748,28 @@ export class GameEngine {
 
     if (this.pendingDefeatDelay > 0) {
       this.pendingDefeatDelay -= dt;
+      if (this.pendingDefeatDelay <= 0) {
+        // In training mode, auto-restore player HP smoothly so practice stays fluid
+        this.hp = PLAYER_CONFIG.maxHp;
+        this.hpGhost = PLAYER_CONFIG.maxHp;
+        this.lastEmitForce = true;
+      }
       this.syncCamera();
       this.particles.update(dt);
-      if (this.pendingDefeatDelay <= 0) {
-        this.finishRound('defeat');
-      }
       return;
     }
 
     this.elapsedTime += dt;
     const frameInput = this.input.consume();
 
-    // Update look angles
-    this.yaw -= frameInput.lookDeltaX;
-    this.pitch = Math.max(-1.28, Math.min(1.28, this.pitch - frameInput.lookDeltaY));
+    // Scale desktop mouse drag look by user sensitivity setting
+    const sensScale = this.settings.sensitivity;
+    this.yaw -= frameInput.lookDeltaX * (this.pointerLocked ? sensScale : 1);
+    this.pitch = Math.max(
+      -1.28,
+      Math.min(1.28, this.pitch - frameInput.lookDeltaY * (this.pointerLocked ? sensScale : 1)),
+    );
 
-    // Compute world-space wish direction relative to camera yaw
     const sinY = Math.sin(this.yaw);
     const cosY = Math.cos(this.yaw);
     const wishX = frameInput.moveX * cosY - frameInput.moveForward * sinY;
@@ -640,7 +805,6 @@ export class GameEngine {
       }
     }
 
-    // Reload handling
     if (frameInput.reloadJustPressed) {
       if (startReload(this.weaponState, CARBINE_CONFIG)) {
         this.sound.playReloadStart();
@@ -653,7 +817,6 @@ export class GameEngine {
       this.lastEmitForce = true;
     }
 
-    // Firing (auto while held or tap fire)
     if (frameInput.fireHeld || frameInput.fireJustPressed) {
       this.performPlayerShot();
     }
@@ -688,9 +851,12 @@ export class GameEngine {
           this.hp = applied.hp;
           this.damageTaken += evt.damage;
           this.damageFlashTimer = 0.28;
-          this.trauma = Math.min(1, this.trauma + 0.32);
+          this.trauma = Math.min(1, this.trauma + 0.3);
           this.sound.playPlayerHurt();
-          const angleToBot = Math.atan2(evt.muzzlePos.x - this.player.x, evt.muzzlePos.z - this.player.z);
+          const angleToBot = Math.atan2(
+            evt.muzzlePos.x - this.player.x,
+            evt.muzzlePos.z - this.player.z,
+          );
           this.damageDirectionAngle = angleToBot + this.yaw;
           this.damageDirTimer = 0.55;
           this.lastEmitForce = true;
@@ -702,21 +868,18 @@ export class GameEngine {
       },
     );
 
-    const outcome = evaluateRoundOutcome(this.hp, this.bots.aliveCount());
-    if (outcome === 'victory' && this.phase === 'playing') {
-      this.finishRound('victory');
-    }
-
     this.particles.update(dt);
   }
 
   private emitHud(): void {
+    const activeBots = this.bots.activeBots();
     const botsAlive = this.bots.aliveCount();
     const reloadProgress = this.weaponState.isReloading
       ? Math.max(0, Math.min(1, 1 - this.weaponState.reloadTimer / CARBINE_CONFIG.reloadDuration))
       : 0;
 
     this.onHudUpdate({
+      mode: this.mode,
       phase: this.phase,
       outcome: this.outcome,
       hp: Math.round(this.hp),
@@ -728,8 +891,8 @@ export class GameEngine {
       isReloading: this.weaponState.isReloading,
       reloadProgress,
       botsAlive,
-      botsTotal: this.bots.bots.length,
-      botStates: this.bots.bots.map((b) => ({
+      botsTotal: activeBots.length,
+      botStates: activeBots.map((b) => ({
         id: b.def.id,
         label: b.config.label,
         archetype: b.def.archetype,
@@ -740,26 +903,33 @@ export class GameEngine {
       fps: this.currentFps,
       elapsedTime: this.elapsedTime,
       damageTaken: Math.round(this.damageTaken),
-      eliminations: this.bots.bots.length - botsAlive,
-      shotsFired: this.weaponState.shotsFired,
-      shotsHit: this.weaponState.shotsHit,
-      headshots: this.weaponState.headshots,
+      eliminations: this.trainingStats.kills,
+      shotsFired: this.trainingStats.shotsFired,
+      shotsHit: this.trainingStats.shotsHit,
+      headshots: this.trainingStats.headshots,
       bestTime: this.bestTime,
-      muted: this.sound.isMuted(),
+      muted: this.settings.muted,
+      showFps: this.settings.showFps,
       isSoftwareGl: this.isSoftwareGl,
       pointerLocked: this.pointerLocked,
       hitMarkerAlpha: Math.min(1, this.hitMarkerTimer / 0.14),
       hitMarkerHeadshot: this.hitMarkerHeadshot,
       damageFlashAlpha: Math.min(1, this.damageFlashTimer / 0.28),
-      lowAmmo: !this.weaponState.isReloading && this.weaponState.ammo <= 6,
+      lowAmmo:
+        !this.trainingConfig.infiniteAmmo &&
+        !this.weaponState.isReloading &&
+        this.weaponState.ammo <= 6,
       minimapPlayer: { x: this.player.x, z: this.player.z, yaw: this.yaw },
-      minimapBots: this.bots.bots.map((b) => ({
+      minimapBots: activeBots.map((b) => ({
         x: b.x,
         z: b.z,
         alive: b.alive,
         archetype: b.def.archetype,
       })),
       damageDirectionAngle: this.damageDirectionAngle,
+      settings: this.settings,
+      trainingConfig: this.trainingConfig,
+      trainingStats: { ...this.trainingStats },
     });
   }
 
@@ -808,7 +978,6 @@ export class GameEngine {
     this.lastTickMs = now;
     const dt = clampDt(rawDt);
 
-    // Real-time FPS counter sampled every 0.35s
     this.fpsAccumTime += Math.max(0.0001, rawDt);
     this.fpsFrames += 1;
     if (this.fpsAccumTime >= 0.35) {
@@ -820,7 +989,6 @@ export class GameEngine {
     this.updateSimulation(dt);
     this.renderer.render(this.scene, this.camera);
 
-    // Throttle React HUD updates to ~12 Hz (or immediate on discrete state events)
     this.hudEmitTimer += Math.min(rawDt, 0.1);
     if (this.lastEmitForce || this.hudEmitTimer >= 0.085) {
       this.hudEmitTimer = 0;

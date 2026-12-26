@@ -1,11 +1,15 @@
-import { Pause, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Pause, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { MAP_COLLIDERS } from '../game/mapData';
+import { computeTrainingAccuracy } from '../game/trainingTypes';
 import { HudSnapshot, MAP_HALF_SIZE } from '../game/types';
 
 interface GameHudProps {
   hud: HudSnapshot;
+  isFullscreen: boolean;
   onTogglePause: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
+  onToggleTrainingPanel: () => void;
 }
 
 const ARCHETYPE_COLORS = {
@@ -14,14 +18,23 @@ const ARCHETYPE_COLORS = {
   heavy: '#e05d44',
 };
 
-export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
+export function GameHud({
+  hud,
+  isFullscreen,
+  onTogglePause,
+  onToggleMute,
+  onToggleFullscreen,
+  onToggleTrainingPanel,
+}: GameHudProps) {
   const hpPct = Math.max(0, Math.min(100, (hud.hp / hud.maxHp) * 100));
   const ghostPct = Math.max(hpPct, Math.min(100, (hud.hpGhost / hud.maxHp) * 100));
   const criticalHp = hud.hp <= 30;
+  const accuracy = computeTrainingAccuracy(hud.trainingStats.shotsFired, hud.trainingStats.shotsHit);
+  const isInfiniteAmmo = hud.mode === 'training' && hud.trainingConfig.infiniteAmmo;
 
   return (
     <div className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden">
-      {/* Damage vignette (directional flash + low HP warning) */}
+      {/* Damage vignette */}
       {(hud.damageFlashAlpha > 0.02 || criticalHp) && (
         <div
           className="fixed inset-0 pointer-events-none"
@@ -44,22 +57,27 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
         }}
       >
         <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
-          {/* Outer dark shadow + crisp crosshair ticks */}
           <g stroke="rgba(12,18,24,0.85)" strokeWidth="4" strokeLinecap="square">
             <line x1="22" y1="9" x2="22" y2="16" />
             <line x1="22" y1="28" x2="22" y2="35" />
             <line x1="9" y1="22" x2="16" y2="22" />
             <line x1="28" y1="22" x2="35" y2="22" />
           </g>
-          <g stroke={hud.lowAmmo ? '#f59e0b' : '#f4f7f8'} strokeWidth="2" strokeLinecap="square">
+          <g stroke={hud.lowAmmo && !isInfiniteAmmo ? '#f59e0b' : '#f4f7f8'} strokeWidth="2" strokeLinecap="square">
             <line x1="22" y1="9" x2="22" y2="16" />
             <line x1="22" y1="28" x2="22" y2="35" />
             <line x1="9" y1="22" x2="16" y2="22" />
             <line x1="28" y1="22" x2="35" y2="22" />
           </g>
-          <circle cx="22" cy="22" r="1.8" fill={hud.lowAmmo ? '#f59e0b' : '#5ef2d6'} stroke="#101820" strokeWidth="1" />
+          <circle
+            cx="22"
+            cy="22"
+            r="1.8"
+            fill={hud.lowAmmo && !isInfiniteAmmo ? '#f59e0b' : '#5ef2d6'}
+            stroke="#101820"
+            strokeWidth="1"
+          />
 
-          {/* Hitmarker X on shot confirmation */}
           {hud.hitMarkerAlpha > 0.04 && (
             <g
               stroke={hud.hitMarkerHeadshot ? '#ff5733' : '#fff3cc'}
@@ -75,7 +93,6 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
           )}
         </svg>
 
-        {/* Directional incoming damage arc */}
         {hud.damageDirectionAngle !== null && (
           <div
             className="absolute inset-0 flex items-center justify-center"
@@ -92,7 +109,6 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
           </div>
         )}
 
-        {/* Thin reload progress bar directly under reticle */}
         {hud.isReloading && (
           <div
             className="mt-1 mx-auto w-14 h-1.5 rounded-full overflow-hidden"
@@ -111,60 +127,111 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
 
       {/* Top perimeter bar */}
       <div className="fixed top-0 left-0 right-0 flex items-start justify-between px-3 safe-top">
-        {/* Top-left: Bots remaining cluster + live FPS counter */}
-        <div className="flex flex-col gap-1.5">
-          <div
-            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md"
-            style={{
-              backgroundColor: 'rgba(16, 23, 31, 0.82)',
-              border: '1px solid rgba(255,255,255,0.12)',
-            }}
-          >
-            <div className="flex items-baseline gap-1.5">
-              <span
-                className="font-display font-extrabold text-xl leading-none font-mono-num"
-                style={{ color: '#f7f3ea' }}
-                data-testid="bots-alive"
+        {/* Top-left: Bots remaining + Training Stats + FPS */}
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <div
+              className="flex items-center gap-2 px-2.5 py-1 rounded-md"
+              style={{
+                backgroundColor: 'rgba(16, 23, 31, 0.84)',
+                border: '1px solid rgba(255,255,255,0.12)',
+              }}
+            >
+              <div className="flex items-baseline gap-1">
+                <span
+                  className="font-display font-extrabold text-lg leading-none font-mono-num"
+                  style={{ color: '#f7f3ea' }}
+                  data-testid="bots-alive"
+                >
+                  {hud.botsAlive}
+                </span>
+                <span className="text-[10px] font-bold tracking-wider uppercase" style={{ color: '#a8b8c4' }}>
+                  / {hud.botsTotal} BOTS
+                </span>
+              </div>
+              {hud.botStates.length <= 5 && (
+                <div className="flex items-center gap-1" aria-label="Status dos bots">
+                  {hud.botStates.map((b) => (
+                    <div
+                      key={b.id}
+                      title={b.label}
+                      className="w-3 h-3 rounded-sm"
+                      style={{
+                        backgroundColor: b.alive ? ARCHETYPE_COLORS[b.archetype] : 'rgba(255,255,255,0.08)',
+                        border: `1px solid ${b.alive ? '#101820' : 'rgba(255,255,255,0.2)'}`,
+                        opacity: b.alive ? 1 : 0.45,
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {hud.mode === 'training' && (
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="btn-open-training-panel"
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onToggleTrainingPanel();
+                }}
+                className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11px] font-bold uppercase tracking-wider cursor-pointer active:scale-95"
+                style={{
+                  backgroundColor: 'rgba(224, 100, 47, 0.9)',
+                  color: '#fffaf4',
+                  border: '1px solid #f7a278',
+                }}
               >
-                {hud.botsAlive}
-              </span>
-              <span className="text-[10px] font-bold tracking-wider uppercase" style={{ color: '#a8b8c4' }}>
-                / {hud.botsTotal} BOTS
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5" aria-label="Status dos bots">
-              {hud.botStates.map((b) => (
-                <div
-                  key={b.id}
-                  title={b.label}
-                  className="w-3.5 h-3.5 rounded-sm flex items-center justify-center"
-                  style={{
-                    backgroundColor: b.alive ? ARCHETYPE_COLORS[b.archetype] : 'rgba(255,255,255,0.08)',
-                    border: `1px solid ${b.alive ? '#101820' : 'rgba(255,255,255,0.2)'}`,
-                    opacity: b.alive ? 1 : 0.45,
-                  }}
-                />
-              ))}
-            </div>
+                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                Bots
+              </button>
+            )}
           </div>
 
-          <div
-            className="self-start flex items-center gap-1.5 px-2 py-0.5 rounded-sm font-mono-num text-[11px] font-bold"
-            style={{
-              backgroundColor: 'rgba(16, 23, 31, 0.78)',
-              color: hud.fps >= 45 ? '#7ce5be' : hud.fps >= 25 ? '#f5c062' : '#f27262',
-              border: '1px solid rgba(255,255,255,0.1)',
-            }}
-            data-testid="fps-counter"
-          >
-            {hud.fps} FPS
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {hud.mode === 'training' && (
+              <div
+                className="flex items-center gap-2.5 px-2 py-0.5 rounded-sm font-mono-num text-[10.5px] font-bold"
+                style={{
+                  backgroundColor: 'rgba(16, 23, 31, 0.78)',
+                  color: '#dce7ef',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                }}
+                data-testid="training-stats-strip"
+              >
+                <span>
+                  Dano <span style={{ color: '#f7f3ea' }}>{hud.trainingStats.damageDealt}</span>
+                </span>
+                <span>
+                  Cabeça <span style={{ color: '#f07e42' }}>{hud.trainingStats.headshots}</span>
+                </span>
+                <span>
+                  Prec. <span style={{ color: '#5ef2d6' }}>{accuracy}%</span>
+                </span>
+              </div>
+            )}
+
+            {hud.showFps && (
+              <div
+                className="flex items-center gap-1 px-2 py-0.5 rounded-sm font-mono-num text-[10.5px] font-bold"
+                style={{
+                  backgroundColor: 'rgba(16, 23, 31, 0.78)',
+                  color: hud.fps >= 45 ? '#7ce5be' : hud.fps >= 25 ? '#f5c062' : '#f27262',
+                  border: '1px solid rgba(255,255,255,0.1)',
+                }}
+                data-testid="fps-counter"
+              >
+                {hud.fps} FPS
+              </div>
+            )}
           </div>
         </div>
 
         {/* Top-right: Tactical minimap + Mute / Pause utility buttons */}
         <div className="flex items-start gap-2">
           <div
-            className="hidden xs:block sm:block rounded-md overflow-hidden"
+            className="hidden sm:block rounded-md overflow-hidden"
             style={{
               width: 78,
               height: 78,
@@ -180,12 +247,30 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
             <button
               type="button"
               tabIndex={-1}
+              aria-label={isFullscreen ? 'Sair da tela cheia' : 'Ativar tela cheia'}
+              data-testid="btn-fullscreen"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleFullscreen();
+              }}
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-md flex items-center justify-center cursor-pointer active:scale-95"
+              style={{
+                backgroundColor: isFullscreen ? 'rgba(31, 58, 71, 0.9)' : 'rgba(16, 23, 31, 0.82)',
+                color: isFullscreen ? '#5ef2d6' : '#e8eef2',
+                border: `1px solid ${isFullscreen ? 'rgba(94,242,214,0.45)' : 'rgba(255,255,255,0.14)'}`,
+              }}
+            >
+              {isFullscreen ? <Minimize2 className="w-4 h-4 sm:w-5 sm:h-5" /> : <Maximize2 className="w-4 h-4 sm:w-5 sm:h-5" />}
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
               aria-label={hud.muted ? 'Ativar som' : 'Silenciar som'}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="w-11 h-11 rounded-md flex items-center justify-center cursor-pointer active:scale-95"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-md flex items-center justify-center cursor-pointer active:scale-95"
               style={{
                 backgroundColor: 'rgba(16, 23, 31, 0.82)',
                 color: '#e8eef2',
@@ -198,11 +283,12 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
               type="button"
               tabIndex={-1}
               aria-label="Pausar jogo"
+              data-testid="btn-pause"
               onClick={(e) => {
                 e.currentTarget.blur();
                 onTogglePause();
               }}
-              className="w-11 h-11 rounded-md flex items-center justify-center cursor-pointer active:scale-95"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-md flex items-center justify-center cursor-pointer active:scale-95"
               style={{
                 backgroundColor: 'rgba(16, 23, 31, 0.82)',
                 color: '#e8eef2',
@@ -215,11 +301,10 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
         </div>
       </div>
 
-      {/* Bottom-center status strip (HP + Ammo) framed cleanly between thumb corners in landscape */}
+      {/* Bottom-center status strip (HP + Ammo) framed cleanly between thumb corners */}
       <div className="fixed bottom-3 sm:bottom-0 left-1/2 -translate-x-1/2 sm:pb-[14px] flex items-end gap-2 sm:gap-2.5 px-2">
-        {/* HP bar with trailing damage ghost */}
         <div
-          className="px-2.5 py-1.5 rounded-md min-w-[116px] sm:min-w-[148px]"
+          className="px-2.5 py-1.5 rounded-md min-w-[112px] sm:min-w-[144px]"
           style={{
             backgroundColor: 'rgba(16, 23, 31, 0.84)',
             border: `1px solid ${criticalHp ? 'rgba(239,68,68,0.65)' : 'rgba(255,255,255,0.12)'}`,
@@ -252,12 +337,11 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
           </div>
         </div>
 
-        {/* Ammo counter */}
         <div
-          className="px-2.5 py-1.5 rounded-md min-w-[94px] sm:min-w-[112px] text-right"
+          className="px-2.5 py-1.5 rounded-md min-w-[90px] sm:min-w-[108px] text-right"
           style={{
             backgroundColor: 'rgba(16, 23, 31, 0.84)',
-            border: `1px solid ${hud.lowAmmo ? 'rgba(245,158,11,0.55)' : 'rgba(255,255,255,0.12)'}`,
+            border: `1px solid ${hud.lowAmmo && !isInfiniteAmmo ? 'rgba(245,158,11,0.55)' : 'rgba(255,255,255,0.12)'}`,
           }}
         >
           <div className="text-[10px] font-bold tracking-wider uppercase" style={{ color: '#a8b8c4' }}>
@@ -266,13 +350,13 @@ export function GameHud({ hud, onTogglePause, onToggleMute }: GameHudProps) {
           <div className="flex items-baseline justify-end gap-1 leading-none">
             <span
               className="font-display font-extrabold text-xl font-mono-num"
-              style={{ color: hud.lowAmmo ? '#fbbf24' : '#f7f3ea' }}
+              style={{ color: hud.lowAmmo && !isInfiniteAmmo ? '#fbbf24' : '#f7f3ea' }}
               data-testid="player-ammo"
             >
               {hud.ammo}
             </span>
             <span className="font-mono-num text-xs" style={{ color: '#9ab0bf' }}>
-              /{hud.reserve}
+              /{isInfiniteAmmo ? '∞' : hud.reserve}
             </span>
           </div>
         </div>
