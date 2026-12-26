@@ -1,0 +1,853 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { SoundSystem } from './audio';
+import { BotManager } from './botSystem';
+import { InputSystem } from './inputSystem';
+import { buildTacticalMap, BuiltMap } from './mapBuilder';
+import { MAP_COLLIDERS, PLAYER_SPAWN } from './mapData';
+import { ParticlePool } from './particles';
+import { clampDt, findClosestWallHit, PlayerMoveState, stepPlayerPhysics } from './physics';
+import {
+  applyDamage,
+  computeShotDamage,
+  createWeaponState,
+  evaluateRoundOutcome,
+  startReload,
+  tickWeapon,
+  tryFireWeapon,
+} from './rules';
+import { createProceduralTextures, ProceduralTextureSet } from './textures';
+import {
+  CARBINE_CONFIG,
+  GamePhase,
+  HudSnapshot,
+  PLAYER_CONFIG,
+  RoundOutcome,
+  WeaponState,
+} from './types';
+import { computeResponsiveFov, isPortraitViewport, readViewportSize } from './orientation';
+import { WeaponViewModel } from './weaponSystem';
+
+const BEST_TIME_STORAGE_KEY = 'ponto_zero_best_time_v1';
+
+// Module-scoped scratch helpers — zero per-frame allocations
+const _rayOrigin = new THREE.Vector3();
+const _rayDir = new THREE.Vector3();
+const _muzzleWorld = new THREE.Vector3();
+const _hitPoint = new THREE.Vector3();
+const _camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probeCanvas = document.createElement('canvas');
+    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+function readBestTime(): number | null {
+  try {
+    const raw = window.localStorage.getItem(BEST_TIME_STORAGE_KEY);
+    if (!raw) return null;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeBestTime(val: number): void {
+  try {
+    window.localStorage.setItem(BEST_TIME_STORAGE_KEY, val.toFixed(2));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export class GameEngine {
+  public readonly input = new InputSystem();
+  private readonly sound = new SoundSystem();
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly textures: ProceduralTextureSet;
+  private readonly map: BuiltMap;
+  private readonly weapon: WeaponViewModel;
+  private readonly bots: BotManager;
+  private readonly particles: ParticlePool;
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly isSoftwareGl: boolean;
+  private readonly resizeObserver: ResizeObserver;
+
+  private phase: GamePhase = 'title';
+  private outcome: RoundOutcome = 'none';
+  private player: PlayerMoveState = {
+    x: PLAYER_SPAWN.position.x,
+    y: PLAYER_SPAWN.position.y,
+    z: PLAYER_SPAWN.position.z,
+    vy: 0,
+    grounded: true,
+    coyoteTimer: 0,
+    jumpBufferTimer: 0,
+  };
+  private yaw = PLAYER_SPAWN.yaw;
+  private pitch = PLAYER_SPAWN.pitch;
+  private hp = PLAYER_CONFIG.maxHp;
+  private hpGhost = PLAYER_CONFIG.maxHp;
+  private damageTaken = 0;
+  private weaponState: WeaponState = createWeaponState(CARBINE_CONFIG);
+  private elapsedTime = 0;
+  private bestTime: number | null = readBestTime();
+  private titleOrbitAngle = 0.55;
+
+  private hitstopTimer = 0;
+  private trauma = 0;
+  private hitMarkerTimer = 0;
+  private hitMarkerHeadshot = false;
+  private damageFlashTimer = 0;
+  private damageDirectionAngle: number | null = null;
+  private damageDirTimer = 0;
+  private footstepDist = 0;
+  private pointerLocked = false;
+  private pendingDefeatDelay = 0;
+  private orientationBlocked = false;
+  private pausedByOrientation = false;
+
+  private frameId = 0;
+  private disposed = false;
+  private lastTickMs = 0;
+  private fpsAccumTime = 0;
+  private fpsFrames = 0;
+  private currentFps = 60;
+  private hudEmitTimer = 0;
+  private lastEmitForce = true;
+
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
+  private onResizeBound: () => void;
+  private onOrientationBound: () => void;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly onHudUpdate: (snapshot: HudSnapshot) => void,
+    autostart: boolean,
+  ) {
+    this.isSoftwareGl = detectSoftwareWebGL();
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+      stencil: false,
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    // Mobile-first DPR cap: 1.0 on software WebGL, <= 1.5 on phones/desktop for silky FPS
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const vp = readViewportSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+    const width = Math.max(1, container.clientWidth || vp.width);
+    const height = Math.max(1, container.clientHeight || vp.height);
+    this.orientationBlocked = isPortraitViewport(width, height);
+    this.renderer.setSize(width, height, true);
+    this.renderer.domElement.style.display = 'block';
+    this.renderer.domElement.style.width = '100%';
+    this.renderer.domElement.style.height = '100%';
+    this.renderer.domElement.setAttribute('data-testid', 'game-canvas');
+    container.innerHTML = '';
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.textures = createProceduralTextures(this.renderer);
+    this.scene.background = this.textures.skyGradient;
+    this.scene.fog = new THREE.FogExp2(0xd9ccb4, 0.0115);
+
+    // Mandatory lightweight studio PMREM environment so weapon metal reflects naturally
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(72, width / height, 0.1, 180);
+    this.scene.add(this.camera);
+
+    // 2-point sunlit desert rig: warm directional key + cool sky/warm sand hemisphere fill
+    const hemi = new THREE.HemisphereLight(0x9fc5e8, 0xc29e74, 0.92);
+    this.scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff1d6, 1.65);
+    sun.position.set(22, 34, 18);
+    if (!this.isSoftwareGl) {
+      sun.castShadow = true;
+      sun.shadow.mapSize.set(1024, 1024);
+      sun.shadow.camera.near = 6;
+      sun.shadow.camera.far = 92;
+      const d = 26;
+      sun.shadow.camera.left = -d;
+      sun.shadow.camera.right = d;
+      sun.shadow.camera.top = d;
+      sun.shadow.camera.bottom = -d;
+      sun.shadow.bias = -0.0005;
+      sun.shadow.normalBias = 0.025;
+    }
+    this.scene.add(sun);
+
+    this.map = buildTacticalMap(this.textures, !this.isSoftwareGl);
+    this.scene.add(this.map.group);
+
+    this.weapon = new WeaponViewModel(this.camera);
+    this.weapon.setAspect(width / height);
+    this.camera.fov = computeResponsiveFov(width, height);
+    this.camera.updateProjectionMatrix();
+    this.bots = new BotManager(this.scene, this.textures.contactShadow, !this.isSoftwareGl);
+    this.particles = new ParticlePool(this.scene);
+
+    if (!this.isSoftwareGl) {
+      this.renderer.compile(this.scene, this.camera);
+    }
+
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.stopLoop();
+    };
+    this.onContextRestoredBound = () => {
+      this.lastTickMs = performance.now();
+      this.scheduleNextTick();
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestoredBound);
+
+    this.input.attach(container);
+    this.input.isPlayingQuery = () => this.phase === 'playing';
+    this.input.onFirstInteract = () => this.sound.unlock();
+    this.input.onPauseToggle = () => {
+      if (this.phase === 'playing') this.setPhase('paused');
+      else if (this.phase === 'paused') this.setPhase('playing');
+    };
+    this.input.onMuteToggle = () => this.toggleMute();
+    this.input.onPointerLockChange = (locked) => {
+      this.pointerLocked = locked;
+      this.lastEmitForce = true;
+    };
+
+    this.onResizeBound = () => this.handleResize();
+    this.onOrientationBound = () => {
+      // Orientation change can settle after 1-2 frames on mobile browsers
+      this.handleResize();
+      window.setTimeout(() => {
+        if (!this.disposed) this.handleResize();
+      }, 120);
+    };
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+    window.addEventListener('resize', this.onResizeBound);
+    window.addEventListener('orientationchange', this.onOrientationBound);
+    window.visualViewport?.addEventListener('resize', this.onResizeBound);
+    screen.orientation?.addEventListener?.('change', this.onOrientationBound);
+
+    if (autostart) {
+      this.startRound();
+    } else {
+      this.setPhase('title');
+      this.positionTitleCamera(0);
+    }
+
+    this.emitHud();
+    this.lastTickMs = performance.now();
+    this.tick();
+  }
+
+  private handleResize(): void {
+    const vp = readViewportSize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
+    const w = Math.max(1, this.container.clientWidth || vp.width);
+    const h = Math.max(1, this.container.clientHeight || vp.height);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.fov = computeResponsiveFov(w, h);
+    this.camera.updateProjectionMatrix();
+    this.weapon.setAspect(aspect);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(w, h, true);
+  }
+
+  public setOrientationPaused(isPortrait: boolean): void {
+    if (this.orientationBlocked === isPortrait) return;
+    this.orientationBlocked = isPortrait;
+
+    if (isPortrait) {
+      this.input.clearAll();
+      if (this.phase === 'playing') {
+        this.pausedByOrientation = true;
+        this.setPhase('paused');
+      }
+    } else if (this.pausedByOrientation && this.phase === 'paused') {
+      this.pausedByOrientation = false;
+      this.setPhase('playing');
+    }
+    this.handleResize();
+  }
+
+  private setPhase(phase: GamePhase): void {
+    this.phase = phase;
+    document.body.dataset.state = phase;
+    if (phase !== 'playing') {
+      this.input.clearAll();
+      if (document.pointerLockElement) {
+        document.exitPointerLock?.();
+      }
+    }
+    this.weapon.root.visible = phase !== 'title';
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public startRound(): void {
+    this.sound.unlock();
+    this.resetRoundState();
+    if (this.orientationBlocked) {
+      this.pausedByOrientation = true;
+      this.setPhase('paused');
+    } else {
+      this.pausedByOrientation = false;
+      this.setPhase('playing');
+    }
+  }
+
+  public restartRound(): void {
+    this.sound.unlock();
+    this.resetRoundState();
+    if (this.orientationBlocked) {
+      this.pausedByOrientation = true;
+      this.setPhase('paused');
+    } else {
+      this.pausedByOrientation = false;
+      this.setPhase('playing');
+    }
+  }
+
+  public resumeRound(): void {
+    if (this.phase !== 'paused') return;
+    if (this.orientationBlocked) return;
+    this.sound.unlock();
+    this.pausedByOrientation = false;
+    this.setPhase('playing');
+  }
+
+  public goToTitle(): void {
+    this.pausedByOrientation = false;
+    this.resetRoundState();
+    this.setPhase('title');
+  }
+
+  public togglePause(): void {
+    if (this.orientationBlocked) return;
+    if (this.phase === 'playing') {
+      this.pausedByOrientation = false;
+      this.setPhase('paused');
+    } else if (this.phase === 'paused') {
+      this.pausedByOrientation = false;
+      this.setPhase('playing');
+    }
+  }
+
+  public toggleMute(): void {
+    this.sound.unlock();
+    this.sound.toggleMute();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public triggerJump(): void {
+    this.sound.unlock();
+    this.input.triggerJump();
+  }
+
+  public triggerReload(): void {
+    this.sound.unlock();
+    this.input.triggerReload();
+  }
+
+  public setTouchMove(x: number, y: number): void {
+    this.input.setTouchMove(x, y);
+  }
+
+  public addTouchLook(dxPx: number, dyPx: number): void {
+    this.input.addTouchLook(dxPx, dyPx, PLAYER_CONFIG.lookSensitivityTouch);
+  }
+
+  public setTouchFire(held: boolean): void {
+    this.sound.unlock();
+    this.input.setTouchFire(held);
+  }
+
+  private resetRoundState(): void {
+    this.outcome = 'none';
+    this.player.x = PLAYER_SPAWN.position.x;
+    this.player.y = PLAYER_SPAWN.position.y;
+    this.player.z = PLAYER_SPAWN.position.z;
+    this.player.vy = 0;
+    this.player.grounded = true;
+    this.player.coyoteTimer = 0;
+    this.player.jumpBufferTimer = 0;
+    this.yaw = PLAYER_SPAWN.yaw;
+    this.pitch = PLAYER_SPAWN.pitch;
+    this.hp = PLAYER_CONFIG.maxHp;
+    this.hpGhost = PLAYER_CONFIG.maxHp;
+    this.damageTaken = 0;
+    this.weaponState = createWeaponState(CARBINE_CONFIG);
+    this.elapsedTime = 0;
+    this.hitstopTimer = 0;
+    this.trauma = 0;
+    this.hitMarkerTimer = 0;
+    this.damageFlashTimer = 0;
+    this.damageDirectionAngle = null;
+    this.damageDirTimer = 0;
+    this.pendingDefeatDelay = 0;
+    this.footstepDist = 0;
+    this.bots.reset();
+    this.particles.clear();
+    this.syncCamera();
+    this.lastEmitForce = true;
+  }
+
+  private positionTitleCamera(dt: number): void {
+    this.titleOrbitAngle += dt * 0.14;
+    const radius = 22.5;
+    const cx = Math.sin(this.titleOrbitAngle) * radius;
+    const cz = -2.5 + Math.cos(this.titleOrbitAngle) * radius;
+    this.camera.position.set(cx, 7.2, cz);
+    this.camera.lookAt(0, 5.2, -2.5);
+  }
+
+  private syncCamera(): void {
+    const shake = this.trauma * this.trauma;
+    const shakeYaw = (Math.random() * 2 - 1) * 0.025 * shake;
+    const shakePitch = (Math.random() * 2 - 1) * 0.022 * shake;
+    const recoilLift = this.weaponState.recoilKick * 0.028;
+
+    this.camera.position.set(
+      this.player.x,
+      this.player.y + PLAYER_CONFIG.eyeHeight,
+      this.player.z,
+    );
+    _camEuler.set(
+      Math.max(-1.35, Math.min(1.35, this.pitch + recoilLift + shakePitch)),
+      this.yaw + shakeYaw,
+      0,
+      'YXZ',
+    );
+    this.camera.quaternion.setFromEuler(_camEuler);
+  }
+
+  private performPlayerShot(): void {
+    const res = tryFireWeapon(this.weaponState, CARBINE_CONFIG);
+    if (res === 'empty') {
+      if (startReload(this.weaponState, CARBINE_CONFIG)) {
+        this.sound.playReloadStart();
+        this.lastEmitForce = true;
+      } else {
+        this.sound.playDryFire();
+      }
+      return;
+    }
+    if (res !== 'fired') return;
+
+    this.sound.playPlayerShot();
+    this.weapon.triggerShot();
+    this.trauma = Math.min(1, this.trauma + 0.16);
+    this.lastEmitForce = true;
+
+    // Auto-reload when magazine hits zero on final round? Let's keep tactical feel: player presses Reload or taps fire again.
+    _rayOrigin.copy(this.camera.position);
+    this.camera.getWorldDirection(_rayDir);
+    // Tiny hip-fire spread
+    const spread = CARBINE_CONFIG.hipSpreadRad;
+    _rayDir.x += (Math.random() * 2 - 1) * spread;
+    _rayDir.y += (Math.random() * 2 - 1) * spread;
+    _rayDir.z += (Math.random() * 2 - 1) * spread;
+    _rayDir.normalize();
+
+    const wallDist = findClosestWallHit(
+      { x: _rayOrigin.x, y: _rayOrigin.y, z: _rayOrigin.z },
+      { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
+      CARBINE_CONFIG.range,
+      MAP_COLLIDERS,
+    );
+
+    this.raycaster.set(_rayOrigin, _rayDir);
+    this.raycaster.near = 0.2;
+    this.raycaster.far = wallDist;
+
+    const hits = this.raycaster.intersectObjects(this.bots.hitMeshes, false);
+    this.weapon.getMuzzleWorldPosition(_muzzleWorld);
+
+    if (hits.length > 0) {
+      const hit = hits[0];
+      const botId = String(hit.object.userData.botId);
+      const headshot = Boolean(hit.object.userData.headshot);
+      const dmg = computeShotDamage(CARBINE_CONFIG, headshot);
+      const dmgResult = this.bots.damageBot(botId, dmg);
+
+      _hitPoint.copy(hit.point);
+      this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
+
+      if (dmgResult) {
+        this.weaponState.shotsHit += 1;
+        if (headshot) this.weaponState.headshots += 1;
+        this.hitMarkerTimer = 0.18;
+        this.hitMarkerHeadshot = headshot;
+        this.sound.playHitMarker(headshot);
+        this.particles.spawnBurst(
+          _hitPoint.x,
+          _hitPoint.y,
+          _hitPoint.z,
+          dmgResult.eliminated ? 16 : 7,
+          dmgResult.hitPointColor,
+          dmgResult.eliminated ? 6.2 : 4.2,
+          dmgResult.eliminated ? 1.25 : 0.9,
+        );
+        if (dmgResult.eliminated) {
+          this.sound.playBotEliminated();
+          this.hitstopTimer = 0.045;
+          this.trauma = Math.min(1, this.trauma + 0.26);
+          if (this.bots.aliveCount() === 0) {
+            this.finishRound('victory');
+          }
+        }
+      }
+    } else {
+      // Wall / ground impact sparks
+      _hitPoint.copy(_rayOrigin).addScaledVector(_rayDir, wallDist);
+      this.particles.spawnTracer(_muzzleWorld, _hitPoint, false);
+      if (wallDist < CARBINE_CONFIG.range - 0.5) {
+        this.particles.spawnBurst(_hitPoint.x, _hitPoint.y, _hitPoint.z, 5, 0xe8d6b3, 3.6, 0.8);
+      }
+    }
+  }
+
+  private finishRound(outcome: RoundOutcome): void {
+    this.outcome = outcome;
+    if (outcome === 'victory') {
+      this.sound.playVictory();
+      if (this.bestTime === null || this.elapsedTime < this.bestTime) {
+        this.bestTime = this.elapsedTime;
+        writeBestTime(this.elapsedTime);
+      }
+    } else if (outcome === 'defeat') {
+      this.sound.playDefeat();
+    }
+    this.setPhase('gameover');
+  }
+
+  private updateSimulation(dt: number): void {
+    // Rotate central radar dish continuously
+    this.map.radarDish.rotation.y += dt * 0.65;
+
+    if (this.phase === 'title') {
+      this.positionTitleCamera(dt);
+      this.bots.update(
+        dt,
+        { x: this.player.x, y: this.player.y, z: this.player.z },
+        this.camera.position,
+        MAP_COLLIDERS,
+        false,
+        () => {},
+        () => {},
+      );
+      return;
+    }
+
+    if (this.phase === 'paused' || this.phase === 'gameover') {
+      this.particles.update(dt);
+      return;
+    }
+
+    // Active playing phase
+    this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
+    this.damageFlashTimer = Math.max(0, this.damageFlashTimer - dt);
+    this.damageDirTimer = Math.max(0, this.damageDirTimer - dt);
+    if (this.damageDirTimer <= 0) this.damageDirectionAngle = null;
+    this.trauma = Math.max(0, this.trauma - dt * 2.2);
+    this.hpGhost += (this.hp - this.hpGhost) * (1 - Math.exp(-5 * dt));
+
+    // Hitstop freezes physics briefly on elimination while keeping shake/flashes alive
+    if (this.hitstopTimer > 0) {
+      this.hitstopTimer -= dt;
+      this.syncCamera();
+      this.particles.update(dt);
+      return;
+    }
+
+    if (this.pendingDefeatDelay > 0) {
+      this.pendingDefeatDelay -= dt;
+      this.syncCamera();
+      this.particles.update(dt);
+      if (this.pendingDefeatDelay <= 0) {
+        this.finishRound('defeat');
+      }
+      return;
+    }
+
+    this.elapsedTime += dt;
+    const frameInput = this.input.consume();
+
+    // Update look angles
+    this.yaw -= frameInput.lookDeltaX;
+    this.pitch = Math.max(-1.28, Math.min(1.28, this.pitch - frameInput.lookDeltaY));
+
+    // Compute world-space wish direction relative to camera yaw
+    const sinY = Math.sin(this.yaw);
+    const cosY = Math.cos(this.yaw);
+    const wishX = frameInput.moveX * cosY - frameInput.moveForward * sinY;
+    const wishZ = -frameInput.moveX * sinY - frameInput.moveForward * cosY;
+
+    const moveRes = stepPlayerPhysics(
+      this.player,
+      { wishX, wishZ, jumpJustPressed: frameInput.jumpJustPressed },
+      dt,
+      {
+        radius: PLAYER_CONFIG.radius,
+        height: PLAYER_CONFIG.eyeHeight,
+        moveSpeed: PLAYER_CONFIG.moveSpeed,
+        jumpSpeed: PLAYER_CONFIG.jumpSpeed,
+        gravity: PLAYER_CONFIG.gravity,
+        coyoteDuration: PLAYER_CONFIG.coyoteDuration,
+        jumpBufferDuration: PLAYER_CONFIG.jumpBufferDuration,
+      },
+      MAP_COLLIDERS,
+    );
+
+    if (moveRes.jumped) this.sound.playJump();
+    if (moveRes.landed) {
+      this.sound.playLand();
+      this.trauma = Math.min(1, this.trauma + 0.12);
+    }
+
+    if (this.player.grounded && moveRes.horizontalSpeed > 1.2) {
+      this.footstepDist += moveRes.horizontalSpeed * dt;
+      if (this.footstepDist >= 2.2) {
+        this.footstepDist = 0;
+        this.sound.playFootstep();
+      }
+    }
+
+    // Reload handling
+    if (frameInput.reloadJustPressed) {
+      if (startReload(this.weaponState, CARBINE_CONFIG)) {
+        this.sound.playReloadStart();
+        this.lastEmitForce = true;
+      }
+    }
+    const reloadFinished = tickWeapon(this.weaponState, CARBINE_CONFIG, dt);
+    if (reloadFinished) {
+      this.sound.playReloadFinish();
+      this.lastEmitForce = true;
+    }
+
+    // Firing (auto while held or tap fire)
+    if (frameInput.fireHeld || frameInput.fireJustPressed) {
+      this.performPlayerShot();
+    }
+
+    this.syncCamera();
+
+    const reloadProgress = this.weaponState.isReloading
+      ? 1 - this.weaponState.reloadTimer / CARBINE_CONFIG.reloadDuration
+      : 0;
+    this.weapon.update(dt, {
+      horizontalSpeed: moveRes.horizontalSpeed,
+      grounded: this.player.grounded,
+      isReloading: this.weaponState.isReloading,
+      reloadProgress,
+      lookDeltaX: frameInput.lookDeltaX,
+      lookDeltaY: frameInput.lookDeltaY,
+    });
+
+    this.bots.update(
+      dt,
+      { x: this.player.x, y: this.player.y, z: this.player.z },
+      this.camera.position,
+      MAP_COLLIDERS,
+      true,
+      (archetype) => this.sound.playBotTelegraph(archetype === 'marksman'),
+      (evt) => {
+        const dist = Math.hypot(evt.muzzlePos.x - this.player.x, evt.muzzlePos.z - this.player.z);
+        this.sound.playBotShot(dist);
+        this.particles.spawnTracer(evt.muzzlePos, evt.targetPos, true);
+        if (evt.hitPlayer && this.pendingDefeatDelay <= 0) {
+          const applied = applyDamage(this.hp, evt.damage);
+          this.hp = applied.hp;
+          this.damageTaken += evt.damage;
+          this.damageFlashTimer = 0.28;
+          this.trauma = Math.min(1, this.trauma + 0.32);
+          this.sound.playPlayerHurt();
+          const angleToBot = Math.atan2(evt.muzzlePos.x - this.player.x, evt.muzzlePos.z - this.player.z);
+          this.damageDirectionAngle = angleToBot + this.yaw;
+          this.damageDirTimer = 0.55;
+          this.lastEmitForce = true;
+
+          if (applied.defeated) {
+            this.pendingDefeatDelay = 0.45;
+          }
+        }
+      },
+    );
+
+    const outcome = evaluateRoundOutcome(this.hp, this.bots.aliveCount());
+    if (outcome === 'victory' && this.phase === 'playing') {
+      this.finishRound('victory');
+    }
+
+    this.particles.update(dt);
+  }
+
+  private emitHud(): void {
+    const botsAlive = this.bots.aliveCount();
+    const reloadProgress = this.weaponState.isReloading
+      ? Math.max(0, Math.min(1, 1 - this.weaponState.reloadTimer / CARBINE_CONFIG.reloadDuration))
+      : 0;
+
+    this.onHudUpdate({
+      phase: this.phase,
+      outcome: this.outcome,
+      hp: Math.round(this.hp),
+      maxHp: PLAYER_CONFIG.maxHp,
+      hpGhost: Math.round(this.hpGhost),
+      ammo: this.weaponState.ammo,
+      magazineSize: CARBINE_CONFIG.magazineSize,
+      reserve: this.weaponState.reserve,
+      isReloading: this.weaponState.isReloading,
+      reloadProgress,
+      botsAlive,
+      botsTotal: this.bots.bots.length,
+      botStates: this.bots.bots.map((b) => ({
+        id: b.def.id,
+        label: b.config.label,
+        archetype: b.def.archetype,
+        hp: Math.round(b.hp),
+        maxHp: b.maxHp,
+        alive: b.alive,
+      })),
+      fps: this.currentFps,
+      elapsedTime: this.elapsedTime,
+      damageTaken: Math.round(this.damageTaken),
+      eliminations: this.bots.bots.length - botsAlive,
+      shotsFired: this.weaponState.shotsFired,
+      shotsHit: this.weaponState.shotsHit,
+      headshots: this.weaponState.headshots,
+      bestTime: this.bestTime,
+      muted: this.sound.isMuted(),
+      isSoftwareGl: this.isSoftwareGl,
+      pointerLocked: this.pointerLocked,
+      hitMarkerAlpha: Math.min(1, this.hitMarkerTimer / 0.14),
+      hitMarkerHeadshot: this.hitMarkerHeadshot,
+      damageFlashAlpha: Math.min(1, this.damageFlashTimer / 0.28),
+      lowAmmo: !this.weaponState.isReloading && this.weaponState.ammo <= 6,
+      minimapPlayer: { x: this.player.x, z: this.player.z, yaw: this.yaw },
+      minimapBots: this.bots.bots.map((b) => ({
+        x: b.x,
+        z: b.z,
+        alive: b.alive,
+        archetype: b.def.archetype,
+      })),
+      damageDirectionAngle: this.damageDirectionAngle,
+    });
+  }
+
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.disposed) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private scheduleNextTick(): void {
+    if (this.disposed) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  }
+
+  private stopLoop(): void {
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+  }
+
+  private readonly tick = () => {
+    if (this.disposed) return;
+    const now = performance.now();
+    const rawDt = (now - this.lastTickMs) / 1000;
+    this.lastTickMs = now;
+    const dt = clampDt(rawDt);
+
+    // Real-time FPS counter sampled every 0.35s
+    this.fpsAccumTime += Math.max(0.0001, rawDt);
+    this.fpsFrames += 1;
+    if (this.fpsAccumTime >= 0.35) {
+      this.currentFps = Math.max(1, Math.min(240, Math.round(this.fpsFrames / this.fpsAccumTime)));
+      this.fpsAccumTime = 0;
+      this.fpsFrames = 0;
+    }
+
+    this.updateSimulation(dt);
+    this.renderer.render(this.scene, this.camera);
+
+    // Throttle React HUD updates to ~12 Hz (or immediate on discrete state events)
+    this.hudEmitTimer += Math.min(rawDt, 0.1);
+    if (this.lastEmitForce || this.hudEmitTimer >= 0.085) {
+      this.hudEmitTimer = 0;
+      this.lastEmitForce = false;
+      this.emitHud();
+    }
+
+    this.scheduleNextTick();
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    this.stopLoop();
+    this.resizeObserver.disconnect();
+    window.removeEventListener('resize', this.onResizeBound);
+    window.removeEventListener('orientationchange', this.onOrientationBound);
+    window.visualViewport?.removeEventListener('resize', this.onResizeBound);
+    screen.orientation?.removeEventListener?.('change', this.onOrientationBound);
+    this.input.detach();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
+    this.weapon.dispose(this.camera);
+    this.bots.dispose();
+    this.particles.dispose();
+    this.map.dispose();
+    this.textures.dispose();
+    this.sound.dispose();
+    this.renderer.dispose();
+  }
+}
