@@ -3,7 +3,7 @@ import { BOT_SPAWNS, BotSpawnDef } from './mapData';
 import { hasLineOfSight, resolveCylinderXZ } from './physics';
 import { applyDamage } from './rules';
 import { TrainingBehavior } from './trainingTypes';
-import { AabbCollider, BOT_CONFIGS, BotArchetype, BotConfig, PLAYER_CONFIG, Vec3 } from './types';
+import { AabbCollider, BOT_CONFIGS, BotArchetype, BotConfig, MAP_HALF_SIZE, PLAYER_CONFIG, Vec3 } from './types';
 
 export interface BotHitTarget {
   botId: string;
@@ -409,6 +409,27 @@ export class BotManager {
     for (const h of bot.hitBoxes) h.visible = bot.activeInPool;
   }
 
+  public loadMapSpawns(spawns: BotSpawnDef[]): void {
+    for (let i = 0; i < this.bots.length; i++) {
+      const bot = this.bots[i];
+      const def = spawns[i % spawns.length];
+      if (!def) continue;
+      bot.def = def;
+      const cfg = BOT_CONFIGS[def.archetype];
+      bot.config = cfg;
+      bot.maxHp = cfg.maxHp;
+      bot.root.scale.setScalar(cfg.scale);
+      bot.bodyMat.color.setHex(cfg.bodyColor);
+      bot.visorMat.color.setHex(cfg.accentColor);
+      bot.visorMat.emissive.setHex(cfg.accentColor);
+      for (const h of bot.hitBoxes) {
+        h.userData.botId = def.id;
+      }
+      this.resetSingleBot(bot);
+    }
+    this.applyActiveCount();
+  }
+
   public reset(): void {
     for (const bot of this.bots) {
       this.resetSingleBot(bot);
@@ -488,6 +509,7 @@ export class BotManager {
     combatEnabled: boolean,
     onTelegraph: (archetype: BotArchetype) => void,
     onAttack: (evt: BotAttackEvent) => void,
+    mapHalfSize: number = MAP_HALF_SIZE,
   ): void {
     const playerEye: Vec3 = {
       x: playerPos.x,
@@ -703,6 +725,7 @@ export class BotManager {
         0.5,
         1.75,
         colliders,
+        mapHalfSize,
       );
       const speed = dt > 1e-5 ? Math.hypot(resolved.x - bot.x, resolved.z - bot.z) / dt : 0;
       bot.x = resolved.x;

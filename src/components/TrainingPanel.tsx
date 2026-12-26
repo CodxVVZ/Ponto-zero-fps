@@ -1,4 +1,6 @@
-import { Home, Minus, Plus, RefreshCw, Shield, Infinity as InfinityIcon, X } from 'lucide-react';
+import { Home, Map as MapIcon, Minus, Plus, RefreshCw, Shield, Infinity as InfinityIcon, X } from 'lucide-react';
+import { MAP_LIST } from '../game/maps';
+import { MapId } from '../game/maps/types';
 import {
   clampBotCount,
   computeTrainingAccuracy,
@@ -8,8 +10,10 @@ import {
 } from '../game/trainingTypes';
 
 interface TrainingPanelProps {
+  mapId: MapId;
   config: TrainingConfig;
   stats: TrainingStats;
+  onSelectMap: (id: MapId) => void;
   onChangeConfig: (patch: Partial<TrainingConfig>) => void;
   onResetBots: () => void;
   onReturnLobby: () => void;
@@ -17,8 +21,10 @@ interface TrainingPanelProps {
 }
 
 export function TrainingPanel({
+  mapId,
   config,
   stats,
+  onSelectMap,
   onChangeConfig,
   onResetBots,
   onReturnLobby,
@@ -76,7 +82,39 @@ export function TrainingPanel({
         </div>
 
         {/* Body */}
-        <div className="p-3 overflow-y-auto flex-1 flex flex-col gap-2.5">
+        <div className="p-3 overflow-y-auto flex-1 flex flex-col gap-2">
+          {/* Map selector */}
+          <div className="flex items-center gap-2">
+            <span className="flex items-center gap-1 text-[10.5px] font-bold uppercase tracking-wider shrink-0" style={{ color: '#b8c7d1' }}>
+              <MapIcon className="w-3.5 h-3.5" aria-hidden="true" />
+              Mapa
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 flex-1">
+              {MAP_LIST.map((m) => {
+                const active = mapId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    data-testid={`map-btn-${m.id}`}
+                    onClick={() => onSelectMap(m.id)}
+                    className="py-1.5 px-2.5 rounded-md flex items-center justify-center gap-1.5 cursor-pointer active:scale-95"
+                    style={{
+                      backgroundColor: active ? '#1f3a47' : '#121922',
+                      color: active ? '#5ef2d6' : '#c6d4de',
+                      border: active ? '1.5px solid #5ef2d6' : '1px solid rgba(255,255,255,0.1)',
+                    }}
+                  >
+                    <span className="font-display font-bold text-xs uppercase tracking-wider">{m.name}</span>
+                    <span className="text-[9.5px] hidden sm:inline" style={{ color: active ? '#9eece0' : '#7d92a1' }}>
+                      {m.id === 'deserto' ? '5×5' : 'Treino'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Live stats summary + Bot count side-by-side in landscape */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div className="grid grid-cols-3 gap-1.5">

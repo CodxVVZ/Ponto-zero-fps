@@ -68,7 +68,7 @@ export const DEFAULT_CONTROLS_LAYOUT: ControlsLayout = {
   reload: { x: 80, y: 54, scale: 0.92, opacity: 0.9 },
   jump: { x: 80, y: 78, scale: 0.92, opacity: 0.9 },
   aim: { x: 91, y: 46, scale: 0.95, opacity: 0.9 },
-  swap: { x: 71, y: 65, scale: 0.88, opacity: 0.9 },
+  swap: { x: 71, y: 56, scale: 0.88, opacity: 0.9 },
 };
 
 export const DEFAULT_SETTINGS: GameSettings = {

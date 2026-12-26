@@ -32,6 +32,7 @@ export function resolveCylinderXZ(
   radius: number,
   height: number,
   colliders: AabbCollider[],
+  mapHalfSize: number = MAP_HALF_SIZE,
 ): { x: number; z: number } {
   let outX = x;
   let outZ = z;
@@ -71,7 +72,7 @@ export function resolveCylinderXZ(
     }
   }
 
-  const bound = MAP_HALF_SIZE - 0.65 - radius;
+  const bound = mapHalfSize - 0.65 - radius;
   outX = Math.max(-bound, Math.min(bound, outX));
   outZ = Math.max(-bound, Math.min(bound, outZ));
 
@@ -118,6 +119,7 @@ export function stepPlayerPhysics(
     jumpBufferDuration: number;
   },
   colliders: AabbCollider[],
+  mapHalfSize: number = MAP_HALF_SIZE,
 ): { landed: boolean; jumped: boolean; horizontalSpeed: number } {
   const safeDt = clampDt(dt);
 
@@ -155,6 +157,7 @@ export function stepPlayerPhysics(
     opts.radius,
     opts.height,
     colliders,
+    mapHalfSize,
   );
   const horizontalSpeed = safeDt > 1e-6
     ? Math.hypot(nextPos.x - state.x, nextPos.z - state.z) / safeDt

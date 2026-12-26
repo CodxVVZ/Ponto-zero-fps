@@ -13,8 +13,9 @@ import {
   saveEconomyState,
 } from './economy';
 import { InputSystem } from './inputSystem';
-import { buildTacticalMap, BuiltMap } from './mapBuilder';
-import { MAP_COLLIDERS, PLAYER_SPAWN } from './mapData';
+import { buildMap, BuiltMap } from './mapBuilder';
+import { DEFAULT_MAP_ID, getMapDef } from './maps';
+import { GameMapDef, MapId } from './maps/types';
 import { computeResponsiveFov, isPortraitViewport, readViewportSize } from './orientation';
 import { ParticlePool } from './particles';
 import { clampDt, findClosestWallHit, PlayerMoveState, stepPlayerPhysics } from './physics';
@@ -112,7 +113,8 @@ export class GameEngine {
   private readonly sunLight: THREE.DirectionalLight;
   private readonly fog: THREE.FogExp2;
   private readonly textures: ProceduralTextureSet;
-  private readonly map: BuiltMap;
+  private currentMap: GameMapDef = getMapDef(DEFAULT_MAP_ID);
+  private map: BuiltMap;
   private readonly weapon: WeaponViewModel;
   private readonly bots: BotManager;
   private readonly particles: ParticlePool;
@@ -132,16 +134,16 @@ export class GameEngine {
   private coinPopupTimer = 0;
 
   private player: PlayerMoveState = {
-    x: PLAYER_SPAWN.position.x,
-    y: PLAYER_SPAWN.position.y,
-    z: PLAYER_SPAWN.position.z,
+    x: this.currentMap.playerSpawn.position.x,
+    y: this.currentMap.playerSpawn.position.y,
+    z: this.currentMap.playerSpawn.position.z,
     vy: 0,
     grounded: true,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
   };
-  private yaw = PLAYER_SPAWN.yaw;
-  private pitch = PLAYER_SPAWN.pitch;
+  private yaw = this.currentMap.playerSpawn.yaw;
+  private pitch = this.currentMap.playerSpawn.pitch;
   private hp = PLAYER_CONFIG.maxHp;
   private hpGhost = PLAYER_CONFIG.maxHp;
   private damageTaken = 0;
@@ -264,7 +266,7 @@ export class GameEngine {
     }
     this.scene.add(this.sunLight);
 
-    this.map = buildTacticalMap(this.textures, !this.isSoftwareGl && preset.shadows);
+    this.map = buildMap(this.currentMap, this.textures, !this.isSoftwareGl && preset.shadows);
     this.scene.add(this.map.group);
 
     this.weapon = new WeaponViewModel(this.camera);
@@ -275,6 +277,7 @@ export class GameEngine {
       this.textures.contactShadow,
       !this.isSoftwareGl && preset.shadows,
     );
+    this.bots.loadMapSpawns(this.currentMap.botSpawns);
     this.bots.configureTraining({
       botCount: this.trainingConfig.botCount,
       behavior: this.trainingConfig.behavior,
@@ -614,8 +617,45 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public enterTraining(): void {
+  public getMapId(): MapId {
+    return this.currentMap.id;
+  }
+
+  public setMap(mapId: MapId): void {
+    const next = getMapDef(mapId);
+    if (next.id === this.currentMap.id) return;
+    const preset = GRAPHICS_PRESETS[this.settings.graphicsQuality];
+
+    this.scene.remove(this.map.group);
+    this.map.dispose();
+
+    this.currentMap = next;
+    this.fog.color.setHex(next.fogColor);
+    if (!this.isSoftwareGl) {
+      const d = next.halfSize + 6;
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.far = Math.max(92, next.halfSize * 3.4);
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    this.map = buildMap(next, this.textures, !this.isSoftwareGl && preset.shadows);
+    this.scene.add(this.map.group);
+
+    this.bots.loadMapSpawns(next.botSpawns);
+    this.trainingStats = createInitialTrainingStats();
+    this.resetRoundState();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public enterTraining(mapId?: MapId): void {
     this.sound.unlock();
+    if (mapId && mapId !== this.currentMap.id) {
+      this.setMap(mapId);
+    }
     this.mode = 'training';
     this.trainingStats = createInitialTrainingStats();
     this.resetRoundState();
@@ -712,16 +752,17 @@ export class GameEngine {
   }
 
   private resetRoundState(): void {
+    const sp = this.currentMap.playerSpawn;
     this.outcome = 'none';
-    this.player.x = PLAYER_SPAWN.position.x;
-    this.player.y = PLAYER_SPAWN.position.y;
-    this.player.z = PLAYER_SPAWN.position.z;
+    this.player.x = sp.position.x;
+    this.player.y = sp.position.y;
+    this.player.z = sp.position.z;
     this.player.vy = 0;
     this.player.grounded = true;
     this.player.coyoteTimer = 0;
     this.player.jumpBufferTimer = 0;
-    this.yaw = PLAYER_SPAWN.yaw;
-    this.pitch = PLAYER_SPAWN.pitch;
+    this.yaw = sp.yaw;
+    this.pitch = sp.pitch;
     this.hp = PLAYER_CONFIG.maxHp;
     this.hpGhost = PLAYER_CONFIG.maxHp;
     this.damageTaken = 0;
@@ -733,6 +774,7 @@ export class GameEngine {
     const activeDef = this.getActiveWeaponDef();
     this.weapon.setWeapon(activeDef.id);
     this.weapon.setHiddenForScope(false);
+    this.weapon.root.visible = this.phase !== 'title';
     this.elapsedTime = 0;
     this.hitstopTimer = 0;
     this.trauma = 0;
@@ -751,11 +793,13 @@ export class GameEngine {
 
   private positionTitleCamera(dt: number): void {
     this.titleOrbitAngle += dt * 0.12;
-    const radius = 22.5;
+    const isDesert = this.currentMap.theme === 'deserto';
+    const radius = isDesert ? 34.0 : 22.5;
+    const targetZ = isDesert ? -2.0 : -2.5;
     const cx = Math.sin(this.titleOrbitAngle) * radius;
-    const cz = -2.5 + Math.cos(this.titleOrbitAngle) * radius;
-    this.camera.position.set(cx, 7.2, cz);
-    this.camera.lookAt(0, 5.2, -2.5);
+    const cz = targetZ + Math.cos(this.titleOrbitAngle) * radius;
+    this.camera.position.set(cx, isDesert ? 12.5 : 7.2, cz);
+    this.camera.lookAt(0, isDesert ? 2.8 : 5.2, targetZ);
   }
 
   private syncCamera(): void {
@@ -838,7 +882,7 @@ export class GameEngine {
         { x: _rayOrigin.x, y: _rayOrigin.y, z: _rayOrigin.z },
         { x: _rayDir.x, y: _rayDir.y, z: _rayDir.z },
         def.range,
-        MAP_COLLIDERS,
+        this.currentMap.colliders,
       );
 
       this.raycaster.set(_rayOrigin, _rayDir);
@@ -942,7 +986,9 @@ export class GameEngine {
   }
 
   private updateSimulation(dt: number): void {
-    this.map.radarDish.rotation.y += dt * 0.65;
+    if (this.map.radarDish) {
+      this.map.radarDish.rotation.y += dt * 0.65;
+    }
 
     if (this.phase === 'title') {
       this.positionTitleCamera(dt);
@@ -950,10 +996,11 @@ export class GameEngine {
         dt,
         { x: this.player.x, y: this.player.y, z: this.player.z },
         this.camera.position,
-        MAP_COLLIDERS,
+        this.currentMap.colliders,
         false,
         () => {},
         () => {},
+        this.currentMap.halfSize,
       );
       return;
     }
@@ -1034,7 +1081,8 @@ export class GameEngine {
         coyoteDuration: PLAYER_CONFIG.coyoteDuration,
         jumpBufferDuration: PLAYER_CONFIG.jumpBufferDuration,
       },
-      MAP_COLLIDERS,
+      this.currentMap.colliders,
+      this.currentMap.halfSize,
     );
 
     if (moveRes.jumped) this.sound.playJump();
@@ -1096,7 +1144,7 @@ export class GameEngine {
       dt,
       { x: this.player.x, y: this.player.y, z: this.player.z },
       this.camera.position,
-      MAP_COLLIDERS,
+      this.currentMap.colliders,
       true,
       (archetype) => this.sound.playBotTelegraph(archetype === 'marksman'),
       (evt) => {
@@ -1123,6 +1171,7 @@ export class GameEngine {
           }
         }
       },
+      this.currentMap.halfSize,
     );
 
     this.particles.update(dt);
@@ -1206,6 +1255,9 @@ export class GameEngine {
       equippedSkins: this.economy.equippedSkins,
       coinPopupAmount: this.coinPopupAmount,
       coinPopupAlpha: Math.min(1, this.coinPopupTimer / 0.45),
+      mapId: this.currentMap.id,
+      mapName: this.currentMap.name,
+      mapHalfSize: this.currentMap.halfSize,
     });
   }
 

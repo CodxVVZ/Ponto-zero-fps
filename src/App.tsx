@@ -18,6 +18,7 @@ import { TrainingPanel } from './components/TrainingPanel';
 import { WeaponsModal } from './components/WeaponsModal';
 import { CrateId } from './game/crates';
 import { GameEngine } from './game/gameEngine';
+import { MapId } from './game/maps/types';
 import {
   exitFullscreen,
   isFullscreenActive,
@@ -112,8 +113,12 @@ function PontoZeroShell() {
 
     const params = new URLSearchParams(window.location.search);
     const autostart = params.get('autostart') === '1';
+    const mapParam = params.get('map');
 
     const engine = new GameEngine(el, setHud, autostart);
+    if (mapParam === 'deserto' || mapParam === 'arena') {
+      engine.setMap(mapParam);
+    }
     engineRef.current = engine;
 
     const vp = readViewportSize();
@@ -226,6 +231,10 @@ function PontoZeroShell() {
     engineRef.current?.resetTrainingBots();
   }, []);
 
+  const handleSelectMap = useCallback((id: MapId) => {
+    engineRef.current?.setMap(id);
+  }, []);
+
   const handleTestSfx = useCallback(() => {
     engineRef.current?.playTestSfx();
   }, []);
@@ -311,6 +320,8 @@ function PontoZeroShell() {
           showFps={hud.showFps}
           isFullscreen={isFullscreen}
           coins={hud.coins}
+          mapId={hud.mapId}
+          onSelectMap={handleSelectMap}
           onStartTraining={handleStartTraining}
           onOpenCrates={() => {
             setLoadoutOpen(false);
@@ -390,8 +401,10 @@ function PontoZeroShell() {
 
       {!isPortrait && trainingPanelOpen && hud.phase === 'playing' && !settingsOpen && !editingHud && (
         <TrainingPanel
+          mapId={hud.mapId}
           config={hud.trainingConfig}
           stats={hud.trainingStats}
+          onSelectMap={handleSelectMap}
           onChangeConfig={handleTrainingConfigChange}
           onResetBots={handleResetTrainingBots}
           onReturnLobby={handleReturnLobby}

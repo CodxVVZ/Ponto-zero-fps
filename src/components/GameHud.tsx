@@ -1,7 +1,7 @@
 import { Coins, Crosshair, Maximize2, Minimize2, Pause, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
-import { MAP_COLLIDERS } from '../game/mapData';
+import { getMapDef } from '../game/maps';
 import { computeTrainingAccuracy } from '../game/trainingTypes';
-import { HudSnapshot, MAP_HALF_SIZE } from '../game/types';
+import { HudSnapshot } from '../game/types';
 import { WEAPONS, WeaponSlot } from '../game/weapons';
 
 interface GameHudProps {
@@ -347,12 +347,13 @@ export function GameHud({
           <div
             className="hidden sm:block rounded-md overflow-hidden"
             style={{
-              width: 74,
-              height: 74,
-              backgroundColor: 'rgba(16, 23, 31, 0.82)',
-              border: '1px solid rgba(255,255,255,0.16)',
+              width: 108,
+              height: 108,
+              backgroundColor: 'rgba(16, 23, 31, 0.88)',
+              border: '1px solid rgba(255,255,255,0.2)',
             }}
-            aria-label="Minimapa"
+            aria-label={`Minimapa ${hud.mapName}`}
+            data-testid="minimap-container"
           >
             <Minimap hud={hud} />
           </div>
@@ -518,43 +519,124 @@ export function GameHud({
 }
 
 function Minimap({ hud }: { hud: HudSnapshot }) {
-  const size = 74;
-  const toSvg = (val: number) => ((val + MAP_HALF_SIZE) / (MAP_HALF_SIZE * 2)) * size;
+  const size = 108;
+  const mapDef = getMapDef(hud.mapId);
+  const half = mapDef.halfSize;
+  const toSvg = (val: number) => ((val + half) / (half * 2)) * size;
   const px = toSvg(hud.minimapPlayer.x);
   const pz = toSvg(hud.minimapPlayer.z);
   const yawDeg = (-hud.minimapPlayer.yaw * 180) / Math.PI;
+  const isDesert = mapDef.theme === 'deserto';
 
   return (
     <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden="true">
-      <rect width={size} height={size} fill="#18222c" />
-      {MAP_COLLIDERS.map((c) => {
+      <rect width={size} height={size} fill={isDesert ? '#211c17' : '#18222c'} />
+
+      {/* Buy zones */}
+      {mapDef.buyZones.map((z) => (
+        <rect
+          key={z.team}
+          x={toSvg(z.minX)}
+          y={toSvg(z.minZ)}
+          width={Math.max(2, toSvg(z.maxX) - toSvg(z.minX))}
+          height={Math.max(2, toSvg(z.maxZ) - toSvg(z.minZ))}
+          fill={z.team === 'attack' ? 'rgba(245, 184, 46, 0.16)' : 'rgba(94, 242, 214, 0.16)'}
+          stroke={z.color}
+          strokeOpacity="0.6"
+          strokeWidth="0.7"
+          strokeDasharray="2 1.5"
+        />
+      ))}
+
+      {/* Bomb sites A & B */}
+      {mapDef.bombSites.map((s) => (
+        <rect
+          key={s.id}
+          x={toSvg(s.x - s.halfW)}
+          y={toSvg(s.z - s.halfD)}
+          width={Math.max(4, toSvg(s.x + s.halfW) - toSvg(s.x - s.halfW))}
+          height={Math.max(4, toSvg(s.z + s.halfD) - toSvg(s.z - s.halfD))}
+          fill={s.id === 'A' ? 'rgba(240, 126, 66, 0.24)' : 'rgba(69, 181, 196, 0.24)'}
+          stroke={s.color}
+          strokeWidth="0.9"
+        />
+      ))}
+
+      {/* Tunnel overhead outline indicator */}
+      {mapDef.tunnels.map((t) => (
+        <rect
+          key={t.id}
+          x={toSvg(t.minX)}
+          y={toSvg(t.minZ)}
+          width={Math.max(2, toSvg(t.maxX) - toSvg(t.minX))}
+          height={Math.max(2, toSvg(t.maxZ) - toSvg(t.minZ))}
+          fill="rgba(15, 18, 22, 0.42)"
+          stroke="#7b6b56"
+          strokeWidth="0.6"
+          strokeDasharray="2 2"
+        />
+      ))}
+
+      {/* Map geometry */}
+      {mapDef.colliders.map((c) => {
         if (c.id.startsWith('wall-')) return null;
+        const isHighWall = c.kind === 'wall' || c.kind === 'pillar';
         return (
           <rect
             key={c.id}
             x={toSvg(c.minX)}
             y={toSvg(c.minZ)}
-            width={Math.max(1.5, toSvg(c.maxX) - toSvg(c.minX))}
-            height={Math.max(1.5, toSvg(c.maxZ) - toSvg(c.minZ))}
-            fill="#485a6a"
+            width={Math.max(1.4, toSvg(c.maxX) - toSvg(c.minX))}
+            height={Math.max(1.4, toSvg(c.maxZ) - toSvg(c.minZ))}
+            fill={isDesert ? (isHighWall ? '#8a7254' : '#574837') : '#485a6a'}
           />
         );
       })}
+
+      {/* Area labels (compact high-contrast callouts) */}
+      {mapDef.areaLabels.map((lbl) => {
+        const isSite = lbl.label === 'A' || lbl.label === 'B';
+        return (
+          <text
+            key={lbl.id}
+            x={toSvg(lbl.x)}
+            y={toSvg(lbl.z)}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fill={lbl.color ?? '#f7f3ea'}
+            stroke="#0e141a"
+            strokeWidth={isSite ? 2.2 : 1.5}
+            style={{
+              fontFamily: 'system-ui, sans-serif',
+              fontSize: isSite ? '10.5px' : '5.0px',
+              fontWeight: 900,
+              letterSpacing: '0.15px',
+              paintOrder: 'stroke fill',
+            }}
+          >
+            {lbl.label}
+          </text>
+        );
+      })}
+
+      {/* Active bots */}
       {hud.minimapBots.map((b, i) =>
         b.alive ? (
           <circle
             key={i}
             cx={toSvg(b.x)}
             cy={toSvg(b.z)}
-            r="3"
+            r="2.4"
             fill={ARCHETYPE_COLORS[b.archetype]}
             stroke="#101820"
-            strokeWidth="0.9"
+            strokeWidth="0.7"
           />
         ) : null,
       )}
+
+      {/* Player indicator */}
       <g transform={`translate(${px}, ${pz}) rotate(${yawDeg})`}>
-        <polygon points="0,-5 3.6,3.2 0,1.4 -3.6,3.2" fill="#f7f3ea" stroke="#101820" strokeWidth="0.9" />
+        <polygon points="0,-4.8 3.2,3 0,1.2 -3.2,3" fill="#f7f3ea" stroke="#101820" strokeWidth="0.8" />
       </g>
     </svg>
   );

@@ -17,6 +17,7 @@ import {
   WeaponId,
   WeaponSlot,
 } from './weapons';
+import { MapId } from './maps/types';
 
 export type GamePhase = 'title' | 'playing' | 'paused' | 'gameover';
 
@@ -147,6 +148,9 @@ export interface HudSnapshot {
   equippedSkins: Record<WeaponId, string>;
   coinPopupAmount: number;
   coinPopupAlpha: number;
+  mapId: MapId;
+  mapName: string;
+  mapHalfSize: number;
 }
 
 export interface PlayerConfig {
@@ -290,4 +294,7 @@ export const INITIAL_HUD: HudSnapshot = {
   equippedSkins: createInitialEconomyState().equippedSkins,
   coinPopupAmount: 0,
   coinPopupAlpha: 0,
+  mapId: 'arena',
+  mapName: 'Arena',
+  mapHalfSize: MAP_HALF_SIZE,
 };

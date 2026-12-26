@@ -1,11 +1,15 @@
 import { useEffect } from 'react';
-import { Coins, Lock, Maximize2, Minimize2, Package, Palette, Settings, Target } from 'lucide-react';
+import { Coins, Lock, Map as MapIcon, Maximize2, Minimize2, Package, Palette, Settings, Target } from 'lucide-react';
+import { MAP_LIST } from '../game/maps';
+import { MapId } from '../game/maps/types';
 
 interface TitleOverlayProps {
   fps: number;
   showFps: boolean;
   isFullscreen: boolean;
   coins: number;
+  mapId: MapId;
+  onSelectMap: (id: MapId) => void;
   onStartTraining: () => void;
   onOpenCrates: () => void;
   onOpenLoadout: () => void;
@@ -19,6 +23,8 @@ export function TitleOverlay({
   showFps,
   isFullscreen,
   coins,
+  mapId,
+  onSelectMap,
   onStartTraining,
   onOpenCrates,
   onOpenLoadout,
@@ -222,8 +228,8 @@ export function TitleOverlay({
           ))}
         </div>
 
-        {/* Row 2: Caixas & Loadout (large horizontal buttons) */}
-        <div className="flex items-center justify-center gap-2.5 mt-2 pointer-events-auto">
+        {/* Row 2: Caixas, Loadout & Mapa selector */}
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 mt-2 pointer-events-auto">
           <button
             type="button"
             data-testid="lobby-crates-btn"
@@ -231,7 +237,7 @@ export function TitleOverlay({
               e.currentTarget.blur();
               onOpenCrates();
             }}
-            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
+            className="flex items-center justify-center gap-2 px-5 sm:px-7 py-2 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
             style={{
               backgroundColor: 'rgba(66, 44, 14, 0.92)',
               color: '#fcd34d',
@@ -239,7 +245,7 @@ export function TitleOverlay({
               boxShadow: '0 6px 18px rgba(12,18,24,0.48)',
             }}
           >
-            <Package className="w-5 h-5" aria-hidden="true" />
+            <Package className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             Caixas
           </button>
 
@@ -250,7 +256,7 @@ export function TitleOverlay({
               e.currentTarget.blur();
               onOpenLoadout();
             }}
-            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
+            className="flex items-center justify-center gap-2 px-5 sm:px-7 py-2 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
             style={{
               backgroundColor: 'rgba(24, 52, 66, 0.92)',
               color: '#5ef2d6',
@@ -258,9 +264,42 @@ export function TitleOverlay({
               boxShadow: '0 6px 18px rgba(12,18,24,0.48)',
             }}
           >
-            <Palette className="w-5 h-5" aria-hidden="true" />
+            <Palette className="w-4 h-4 sm:w-5 sm:h-5" aria-hidden="true" />
             Loadout
           </button>
+
+          <div
+            className="flex items-center gap-1 p-1 rounded-md"
+            style={{
+              backgroundColor: 'rgba(16, 23, 31, 0.9)',
+              border: '1px solid rgba(255,255,255,0.2)',
+            }}
+            role="group"
+            aria-label="Escolher mapa"
+          >
+            <MapIcon className="w-3.5 h-3.5 ml-1.5 mr-0.5" style={{ color: '#9ab0bf' }} aria-hidden="true" />
+            {MAP_LIST.map((m) => {
+              const active = mapId === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  data-testid={`lobby-map-${m.id}`}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onSelectMap(m.id);
+                  }}
+                  className="px-2.5 py-1.5 rounded-sm font-display font-bold text-xs sm:text-sm uppercase tracking-wider cursor-pointer active:scale-95"
+                  style={{
+                    backgroundColor: active ? '#e0642f' : 'transparent',
+                    color: active ? '#fffaf4' : '#b8c7d1',
+                  }}
+                >
+                  {m.name}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
