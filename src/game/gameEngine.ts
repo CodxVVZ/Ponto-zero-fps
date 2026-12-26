@@ -2,6 +2,16 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { SoundSystem } from './audio';
 import { BotManager } from './botSystem';
+import { CrateId } from './crates';
+import {
+  computeTrainingCoinReward,
+  CrateOpenResult,
+  EconomyState,
+  equipSkinOnState,
+  loadEconomyState,
+  openCrateOnState,
+  saveEconomyState,
+} from './economy';
 import { InputSystem } from './inputSystem';
 import { buildTacticalMap, BuiltMap } from './mapBuilder';
 import { MAP_COLLIDERS, PLAYER_SPAWN } from './mapData';
@@ -114,9 +124,12 @@ export class GameEngine {
   private phase: GamePhase = 'title';
   private outcome: RoundOutcome = 'none';
   private settings: GameSettings = loadSettings();
+  private economy: EconomyState = loadEconomyState();
   private trainingConfig: TrainingConfig = { ...DEFAULT_TRAINING_CONFIG };
   private trainingStats: TrainingStats = createInitialTrainingStats();
   private pendingDefeatDelay = 0;
+  private coinPopupAmount = 0;
+  private coinPopupTimer = 0;
 
   private player: PlayerMoveState = {
     x: PLAYER_SPAWN.position.x,
@@ -256,6 +269,7 @@ export class GameEngine {
 
     this.weapon = new WeaponViewModel(this.camera);
     this.weapon.setAspect(width / height);
+    this.weapon.syncEquippedSkins(this.economy.equippedSkins);
     this.bots = new BotManager(
       this.scene,
       this.textures.contactShadow,
@@ -501,6 +515,44 @@ export class GameEngine {
   public playTestSfx(): void {
     this.sound.unlock();
     this.sound.playHitMarker(true);
+  }
+
+  public openCrate(crateId: CrateId): CrateOpenResult | null {
+    this.sound.unlock();
+    const res = openCrateOnState(this.economy, crateId);
+    if (!res) return null;
+    this.economy = res.nextState;
+    saveEconomyState(this.economy);
+    this.lastEmitForce = true;
+    this.emitHud();
+    return res;
+  }
+
+  public equipSkin(weaponId: WeaponId, skinId: string): void {
+    this.sound.unlock();
+    const next = equipSkinOnState(this.economy, weaponId, skinId);
+    if (next === this.economy) return;
+    this.economy = next;
+    saveEconomyState(this.economy);
+    this.weapon.setWeaponSkin(weaponId, skinId);
+    this.sound.playWeaponSwap();
+    this.lastEmitForce = true;
+    this.emitHud();
+  }
+
+  public playRouletteTick(pitchMult = 1): void {
+    this.sound.unlock();
+    this.sound.playRouletteTick(pitchMult);
+  }
+
+  public playCrateReveal(rarity: 'common' | 'rare' | 'epic' | 'legendary'): void {
+    this.sound.unlock();
+    this.sound.playCrateReveal(rarity);
+  }
+
+  public playUiError(): void {
+    this.sound.unlock();
+    this.sound.playUiError();
   }
 
   private handleResize(): void {
@@ -858,6 +910,24 @@ export class GameEngine {
       this.hitMarkerZone = bestZone;
       this.sound.playHitMarker(bestZone === 'head');
     }
+    if (this.mode === 'training' && (eliminatedAny || (hitAnyBot && bestZone === 'head' && this.trainingConfig.immortalBots))) {
+      const reward = computeTrainingCoinReward({
+        eliminated: eliminatedAny,
+        headshot: bestZone === 'head',
+        behavior: this.trainingConfig.behavior,
+        immortalBots: this.trainingConfig.immortalBots,
+      });
+      if (reward > 0) {
+        this.economy = {
+          ...this.economy,
+          coins: this.economy.coins + reward,
+        };
+        saveEconomyState(this.economy);
+        this.coinPopupAmount = reward;
+        this.coinPopupTimer = 1.25;
+        this.sound.playCoinEarn();
+      }
+    }
     if (eliminatedAny) {
       this.sound.playBotEliminated();
       this.hitstopTimer = 0.04;
@@ -896,6 +966,7 @@ export class GameEngine {
     this.hitMarkerTimer = Math.max(0, this.hitMarkerTimer - dt);
     this.damageFlashTimer = Math.max(0, this.damageFlashTimer - dt);
     this.damageDirTimer = Math.max(0, this.damageDirTimer - dt);
+    this.coinPopupTimer = Math.max(0, this.coinPopupTimer - dt);
     if (this.damageDirTimer <= 0) this.damageDirectionAngle = null;
     this.trauma = Math.max(0, this.trauma - dt * 2.2);
     this.hpGhost += (this.hp - this.hpGhost) * (1 - Math.exp(-5 * dt));
@@ -1130,6 +1201,11 @@ export class GameEngine {
       zoomLevel: this.zoomLevel,
       zoomMagnification,
       scopeActive: activeDef.hasScopeOverlay && this.zoomLevel > 0,
+      coins: this.economy.coins,
+      unlockedSkinIds: this.economy.unlockedSkinIds,
+      equippedSkins: this.economy.equippedSkins,
+      coinPopupAmount: this.coinPopupAmount,
+      coinPopupAlpha: Math.min(1, this.coinPopupTimer / 0.45),
     });
   }
 

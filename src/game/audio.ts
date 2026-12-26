@@ -545,6 +545,90 @@ export class SoundSystem {
     });
   }
 
+  public playRouletteTick(pitchMult = 1): void {
+    const r = this.readySfx();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(680 * pitchMult, now);
+    osc.frequency.exponentialRampToValueAtTime(340 * pitchMult, now + 0.028);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.085, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.038);
+  }
+
+  public playCrateReveal(rarity: 'common' | 'rare' | 'epic' | 'legendary'): void {
+    const r = this.readySfx();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const seq =
+      rarity === 'legendary'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : rarity === 'epic'
+          ? [440, 554.37, 659.25, 880]
+          : rarity === 'rare'
+            ? [493.88, 659.25, 783.99]
+            : [440, 523.25];
+
+    seq.forEach((f, idx) => {
+      const t = now + idx * 0.07;
+      const osc = ctx.createOscillator();
+      osc.type = rarity === 'legendary' ? 'sawtooth' : 'triangle';
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = rarity === 'legendary' ? 2400 : 1800;
+      osc.frequency.setValueAtTime(f, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(rarity === 'legendary' ? 0.14 : 0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (rarity === 'legendary' ? 0.45 : 0.28));
+      osc.connect(filter).connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.48);
+    });
+  }
+
+  public playCoinEarn(): void {
+    const r = this.readySfx();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    [987.77, 1318.5].forEach((f, i) => {
+      const t = now + i * 0.045;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.075, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g).connect(out);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  public playUiError(): void {
+    const r = this.readySfx();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(210, now);
+    osc.frequency.exponentialRampToValueAtTime(140, now + 0.1);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.07, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+    osc.connect(g).connect(out);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
   public dispose(): void {
     if (this.musicTimer) {
       window.clearInterval(this.musicTimer);

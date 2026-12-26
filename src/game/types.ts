@@ -7,6 +7,10 @@ import {
   TrainingStats,
 } from './trainingTypes';
 import {
+  createInitialEconomyState,
+  STARTING_COINS,
+} from './economy';
+import {
   DEFAULT_PRIMARY_WEAPON,
   DEFAULT_SECONDARY_WEAPON,
   HitZone,
@@ -138,6 +142,11 @@ export interface HudSnapshot {
   zoomLevel: number;
   zoomMagnification: number;
   scopeActive: boolean;
+  coins: number;
+  unlockedSkinIds: string[];
+  equippedSkins: Record<WeaponId, string>;
+  coinPopupAmount: number;
+  coinPopupAlpha: number;
 }
 
 export interface PlayerConfig {
@@ -276,4 +285,9 @@ export const INITIAL_HUD: HudSnapshot = {
   zoomLevel: 0,
   zoomMagnification: 1,
   scopeActive: false,
+  coins: STARTING_COINS,
+  unlockedSkinIds: createInitialEconomyState().unlockedSkinIds,
+  equippedSkins: createInitialEconomyState().equippedSkins,
+  coinPopupAmount: 0,
+  coinPopupAlpha: 0,
 };

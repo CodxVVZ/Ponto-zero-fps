@@ -4,9 +4,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CratesModal } from './components/CratesModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { GameHud } from './components/GameHud';
 import { HudEditorOverlay } from './components/HudEditorOverlay';
+import { LoadoutModal } from './components/LoadoutModal';
 import { RotateOverlay } from './components/RotateOverlay';
 import { SettingsModal } from './components/SettingsModal';
 import { StatusModal } from './components/StatusModal';
@@ -14,6 +16,7 @@ import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { TrainingPanel } from './components/TrainingPanel';
 import { WeaponsModal } from './components/WeaponsModal';
+import { CrateId } from './game/crates';
 import { GameEngine } from './game/gameEngine';
 import {
   exitFullscreen,
@@ -38,6 +41,8 @@ function PontoZeroShell() {
   const [editingHud, setEditingHud] = useState(false);
   const [trainingPanelOpen, setTrainingPanelOpen] = useState(false);
   const [weaponsPanelOpen, setWeaponsPanelOpen] = useState(false);
+  const [cratesOpen, setCratesOpen] = useState(false);
+  const [loadoutOpen, setLoadoutOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isFullscreenActive());
   const [fsNotice, setFsNotice] = useState<string | null>(null);
   const [isPortrait, setIsPortrait] = useState<boolean>(() => {
@@ -121,8 +126,8 @@ function PontoZeroShell() {
   }, []);
 
   useEffect(() => {
-    engineRef.current?.setSettingsOpen(settingsOpen || editingHud);
-  }, [settingsOpen, editingHud]);
+    engineRef.current?.setSettingsOpen(settingsOpen || editingHud || cratesOpen || loadoutOpen);
+  }, [settingsOpen, editingHud, cratesOpen, loadoutOpen]);
 
   useEffect(() => {
     engineRef.current?.setTrainingPanelOpen(trainingPanelOpen);
@@ -155,6 +160,8 @@ function PontoZeroShell() {
     setEditingHud(false);
     setTrainingPanelOpen(false);
     setWeaponsPanelOpen(false);
+    setCratesOpen(false);
+    setLoadoutOpen(false);
     engineRef.current?.enterTraining();
     void fsPromise.then((res) => {
       setIsFullscreen(res.fullscreen);
@@ -228,6 +235,26 @@ function PontoZeroShell() {
     setWeaponsPanelOpen(false);
   }, []);
 
+  const handleOpenCrate = useCallback((crateId: CrateId) => {
+    return engineRef.current?.openCrate(crateId) ?? null;
+  }, []);
+
+  const handleEquipSkin = useCallback((weaponId: WeaponId, skinId: string) => {
+    engineRef.current?.equipSkin(weaponId, skinId);
+  }, []);
+
+  const handleRouletteTick = useCallback((pitchMult = 1) => {
+    engineRef.current?.playRouletteTick(pitchMult);
+  }, []);
+
+  const handleCrateReveal = useCallback((rarity: 'common' | 'rare' | 'epic' | 'legendary') => {
+    engineRef.current?.playCrateReveal(rarity);
+  }, []);
+
+  const handleUiError = useCallback(() => {
+    engineRef.current?.playUiError();
+  }, []);
+
   const handleSelectSlot = useCallback((slot: WeaponSlot) => {
     engineRef.current?.selectSlot(slot);
   }, []);
@@ -283,10 +310,19 @@ function PontoZeroShell() {
           fps={hud.fps}
           showFps={hud.showFps}
           isFullscreen={isFullscreen}
+          coins={hud.coins}
           onStartTraining={handleStartTraining}
+          onOpenCrates={() => {
+            setLoadoutOpen(false);
+            setCratesOpen(true);
+          }}
+          onOpenLoadout={() => {
+            setCratesOpen(false);
+            setLoadoutOpen(true);
+          }}
           onOpenSettings={() => setSettingsOpen(true)}
           onToggleFullscreen={handleToggleFullscreen}
-          disabled={settingsOpen || editingHud}
+          disabled={settingsOpen || editingHud || cratesOpen || loadoutOpen}
         />
       )}
 
@@ -379,6 +415,28 @@ function PontoZeroShell() {
           onOpenHudEditor={() => setEditingHud(true)}
           onTestSfx={handleTestSfx}
           onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {!isPortrait && cratesOpen && !settingsOpen && !editingHud && (
+        <CratesModal
+          coins={hud.coins}
+          onOpenCrate={handleOpenCrate}
+          onEquipSkin={handleEquipSkin}
+          onRouletteTick={handleRouletteTick}
+          onCrateReveal={handleCrateReveal}
+          onUiError={handleUiError}
+          onClose={() => setCratesOpen(false)}
+        />
+      )}
+
+      {!isPortrait && loadoutOpen && !settingsOpen && !editingHud && (
+        <LoadoutModal
+          coins={hud.coins}
+          unlockedSkinIds={hud.unlockedSkinIds}
+          equippedSkins={hud.equippedSkins}
+          onEquipSkin={handleEquipSkin}
+          onClose={() => setLoadoutOpen(false)}
         />
       )}
 

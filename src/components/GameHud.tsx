@@ -1,4 +1,4 @@
-import { Crosshair, Maximize2, Minimize2, Pause, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import { Coins, Crosshair, Maximize2, Minimize2, Pause, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
 import { MAP_COLLIDERS } from '../game/mapData';
 import { computeTrainingAccuracy } from '../game/trainingTypes';
 import { HudSnapshot, MAP_HALF_SIZE } from '../game/types';
@@ -308,6 +308,35 @@ export function GameHud({
                 data-testid="fps-counter"
               >
                 {hud.fps} FPS
+              </div>
+            )}
+
+            {hud.mode === 'training' && (
+              <div
+                className="flex items-center gap-1 px-2 py-0.5 rounded-sm font-mono-num text-[10.5px] font-extrabold"
+                style={{
+                  backgroundColor: 'rgba(22, 18, 12, 0.84)',
+                  color: '#fcd34d',
+                  border: '1px solid rgba(245, 184, 46, 0.45)',
+                }}
+                data-testid="hud-coins"
+              >
+                <Coins className="w-3 h-3" aria-hidden="true" />
+                {hud.coins}
+              </div>
+            )}
+
+            {hud.coinPopupAlpha > 0.04 && hud.coinPopupAmount > 0 && (
+              <div
+                className="flex items-center gap-1 px-2 py-0.5 rounded-sm font-mono-num text-[11px] font-extrabold"
+                style={{
+                  backgroundColor: 'rgba(245, 184, 46, 0.24)',
+                  color: '#fde68a',
+                  border: '1px solid #f5b82e',
+                  opacity: hud.coinPopupAlpha,
+                }}
+              >
+                +{hud.coinPopupAmount}
               </div>
             )}
           </div>

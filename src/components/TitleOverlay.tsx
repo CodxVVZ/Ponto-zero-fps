@@ -1,11 +1,14 @@
 import { useEffect } from 'react';
-import { Lock, Maximize2, Minimize2, Settings, Target } from 'lucide-react';
+import { Coins, Lock, Maximize2, Minimize2, Package, Palette, Settings, Target } from 'lucide-react';
 
 interface TitleOverlayProps {
   fps: number;
   showFps: boolean;
   isFullscreen: boolean;
+  coins: number;
   onStartTraining: () => void;
+  onOpenCrates: () => void;
+  onOpenLoadout: () => void;
   onOpenSettings: () => void;
   onToggleFullscreen: () => void;
   disabled?: boolean;
@@ -15,7 +18,10 @@ export function TitleOverlay({
   fps,
   showFps,
   isFullscreen,
+  coins,
   onStartTraining,
+  onOpenCrates,
+  onOpenLoadout,
   onOpenSettings,
   onToggleFullscreen,
   disabled = false,
@@ -40,7 +46,7 @@ export function TitleOverlay({
           'linear-gradient(180deg, rgba(16,26,38,0.7) 0%, rgba(16,26,38,0.2) 38%, rgba(16,26,38,0.0) 62%, rgba(16,26,38,0.58) 100%)',
       }}
     >
-      {/* Top bar: Settings + Fullscreen + FPS counter */}
+      {/* Top bar: Settings + Fullscreen | Coins + FPS counter */}
       <div className="flex justify-between items-start px-3 pt-1">
         <div className="flex items-center gap-1.5 pointer-events-auto">
           <button
@@ -85,26 +91,41 @@ export function TitleOverlay({
           </button>
         </div>
 
-        {showFps && (
+        <div className="flex items-center gap-1.5">
           <div
-            className="font-mono-num text-xs font-bold tracking-wider px-2.5 py-1 rounded-sm"
+            className="flex items-center gap-1.5 font-mono-num text-xs sm:text-sm font-extrabold px-2.5 py-1 rounded-md"
             style={{
-              backgroundColor: 'rgba(18, 25, 33, 0.8)',
-              color: '#d9e6ee',
-              border: '1px solid rgba(255,255,255,0.14)',
+              backgroundColor: 'rgba(22, 18, 12, 0.88)',
+              color: '#fcd34d',
+              border: '1px solid rgba(245, 184, 46, 0.55)',
             }}
-            data-testid="lobby-fps"
+            data-testid="lobby-coins"
           >
-            {fps} FPS
+            <Coins className="w-4 h-4" aria-hidden="true" />
+            {coins}
           </div>
-        )}
+
+          {showFps && (
+            <div
+              className="font-mono-num text-xs font-bold tracking-wider px-2.5 py-1 rounded-sm"
+              style={{
+                backgroundColor: 'rgba(18, 25, 33, 0.8)',
+                color: '#d9e6ee',
+                border: '1px solid rgba(255,255,255,0.14)',
+              }}
+              data-testid="lobby-fps"
+            >
+              {fps} FPS
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* Upper negative-space title lockup + mode cards */}
+      {/* Upper negative-space title lockup + mode & arsenal buttons */}
       <div className="flex flex-col items-center text-center px-3 mb-auto mt-0 sm:mt-1">
         <svg
           viewBox="0 0 360 92"
-          className="w-[225px] sm:w-[330px] h-auto mb-1.5 sm:mb-2 drop-shadow-[0_6px_16px_rgba(12,18,24,0.65)]"
+          className="w-[215px] sm:w-[300px] h-auto mb-1.5 sm:mb-2 drop-shadow-[0_6px_16px_rgba(12,18,24,0.65)]"
           role="img"
           aria-label="Ponto Zero"
         >
@@ -151,9 +172,8 @@ export function TitleOverlay({
           </text>
         </svg>
 
-        {/* Lobby mode selector — fits cleanly in landscape height */}
+        {/* Row 1: Modes */}
         <div className="flex flex-wrap items-stretch justify-center gap-2 sm:gap-2.5 mt-1 pointer-events-auto max-w-2xl w-full">
-          {/* Primary unlocked mode: Treinamento */}
           <button
             type="button"
             data-start="true"
@@ -175,7 +195,6 @@ export function TitleOverlay({
             Treinamento
           </button>
 
-          {/* Locked modes */}
           {(['Mata-Mata', 'Competitivo'] as const).map((modeLabel) => (
             <button
               key={modeLabel}
@@ -201,6 +220,47 @@ export function TitleOverlay({
               </div>
             </button>
           ))}
+        </div>
+
+        {/* Row 2: Caixas & Loadout (large horizontal buttons) */}
+        <div className="flex items-center justify-center gap-2.5 mt-2 pointer-events-auto">
+          <button
+            type="button"
+            data-testid="lobby-crates-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenCrates();
+            }}
+            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
+            style={{
+              backgroundColor: 'rgba(66, 44, 14, 0.92)',
+              color: '#fcd34d',
+              border: '2px solid #f5b82e',
+              boxShadow: '0 6px 18px rgba(12,18,24,0.48)',
+            }}
+          >
+            <Package className="w-5 h-5" aria-hidden="true" />
+            Caixas
+          </button>
+
+          <button
+            type="button"
+            data-testid="lobby-loadout-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenLoadout();
+            }}
+            className="flex items-center justify-center gap-2 px-6 sm:px-8 py-2.5 rounded-md font-display font-extrabold text-sm sm:text-base tracking-widest uppercase cursor-pointer transition-transform active:scale-95"
+            style={{
+              backgroundColor: 'rgba(24, 52, 66, 0.92)',
+              color: '#5ef2d6',
+              border: '2px solid rgba(94, 242, 214, 0.65)',
+              boxShadow: '0 6px 18px rgba(12,18,24,0.48)',
+            }}
+          >
+            <Palette className="w-5 h-5" aria-hidden="true" />
+            Loadout
+          </button>
         </div>
       </div>
 
